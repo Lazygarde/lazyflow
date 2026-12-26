@@ -1,0 +1,526 @@
+// State machine. Pure: no clock, no I/O, the input entry is never changed. SPEC section 4.
+// entry = the stored form: { v, run, meta: { requests, gateIds, removedIds, delivered } }.
+import {
+  AGENT_ACTIONS, COMMANDS, COUNTS, ENV, EVENTS_MAX, EXIT, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
+  PERMIT_WHY, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, formatRef, parseRef, permitQuestion,
+} from './contract.mjs';
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const show = (v) => clip(typeof v === 'string' ? v : JSON.stringify(v), 40) || '(trống)';
+const isClosed = (s) => s.status === 'done' || s.status === 'skipped';
+const isPermit = (d) => PERMIT_KINDS.includes(d.kind);
+const isApproved = (d) => isPermit(d) && d.status === 'answered' && d.answer.option === 0;
+const optional = (field, value) => (value == null ? null : checkText(field, value));
+const refOf = (run, step) => formatRef({ run: run.id, step: step.id, try: step.try });
+const stepOf = (run, id) => run.steps.find((s) => s.id === id);
+
+export const readyRefs = (run) => {
+  const derived = deriveSteps(run);
+  return run.steps.filter((s) => derived.get(s.id).ready).map((s) => refOf(run, s));
+};
+
+// ---- input ----
+
+function checkCount(field, list, { min, max }) {
+  if (!Array.isArray(list)) throw new WfError('E_TYPE', { field, need: 'danh sách' });
+  if (list.length < min || list.length > max) throw new WfError('E_COUNT', { field, length: list.length, min, max });
+}
+
+/** Runs every check, then throws the first text error with the others in `more`. */
+function textCollector() {
+  const errors = [];
+  return {
+    text(field, value, at) {
+      try { return checkText(field, value, at); } catch (err) {
+        if (!(err instanceof WfError)) throw err;
+        errors.push(err);
+        return null;
+      }
+    },
+    finish() {
+      const [first, ...rest] = errors;
+      if (!first) return;
+      throw rest.length ? new WfError(first.code, { ...first.params, more: rest.map((x) => x.message) }) : first;
+    },
+  };
+}
+
+function findCycle(steps) {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const finished = new Set();
+  const visit = (id, path) => {
+    if (path.includes(id)) return [...path.slice(path.indexOf(id)), id];
+    if (finished.has(id)) return null;
+    for (const dep of byId.get(id).deps) {
+      const cycle = visit(dep, [...path, id]);
+      if (cycle) return cycle;
+    }
+    finished.add(id);
+    return null;
+  };
+  for (const s of steps) {
+    const cycle = visit(s.id, []);
+    if (cycle) return cycle;
+  }
+  return null;
+}
+
+/** Order: counts, texts, ids, deps, cycle. Returns [{id, title, deps, gate}]; `gateIds` stay gates forever. */
+function parseSteps(input, texts, gateIds = []) {
+  checkCount('steps', input, COUNTS.steps);
+  input.forEach((s, i) => {
+    if (!isObject(s)) throw new WfError('E_TYPE', { field: `steps[${i}]`, need: '{id, title, deps, gate}' });
+  });
+  const titles = input.map((s, i) => texts.text('title', s.title, typeof s.id === 'string' && STEP_ID_RE.test(s.id) ? s.id : `steps[${i}]`));
+  texts.finish();
+  const ids = new Set();
+  for (const { id } of input) {
+    if (typeof id !== 'string' || !STEP_ID_RE.test(id)) throw new WfError('E_ID', { what: show(id) });
+    if (ids.has(id)) throw new WfError('E_DUP', { what: id });
+    ids.add(id);
+  }
+  const steps = input.map((s, i) => {
+    const deps = s.deps ?? [];
+    if (!Array.isArray(deps) || deps.some((d) => typeof d !== 'string')) {
+      throw new WfError('E_TYPE', { field: 'deps', need: 'danh sách id', at: s.id });
+    }
+    if (s.gate != null && typeof s.gate !== 'boolean') throw new WfError('E_TYPE', { field: 'gate', need: 'true hoặc false', at: s.id });
+    const gate = s.gate === true || GATE_RE.test(titles[i]) || gateIds.includes(s.id);
+    return { id: s.id, title: titles[i], deps: [...new Set(deps)], gate };
+  });
+  for (const s of steps) for (const dep of s.deps) if (!ids.has(dep)) throw new WfError('E_DEP', { step: s.id, dep: show(dep) });
+  const cycle = findCycle(steps);
+  if (cycle) throw new WfError('E_CYCLE', { what: cycle.join(' > ') });
+  return steps;
+}
+
+// ---- changes on a draft. A draft is a private clone, so a rejected command leaves nothing behind. ----
+
+const newStep = (s, now) => ({
+  ...s, status: 'pending', try: 1, actor: null, note: null, evidence: null, reason: null, startedAt: null, endedAt: null, updatedAt: now,
+});
+
+function addEvent(run, now, type, step, fields = {}) {
+  run.events.push({
+    seq: run.seq + 1, at: now, type, step: step?.id ?? null, try: step?.try ?? null, actor: step?.actor ?? null,
+    text: null, evidence: null, decision: null, ...fields,
+  });
+}
+
+function finalize(entry, now) {
+  const { run } = entry;
+  run.seq += 1;
+  run.updatedAt = now;
+  if (run.events.length > EVENTS_MAX) run.events.splice(0, run.events.length - EVENTS_MAX);
+  return entry;
+}
+
+/** Voids the decisions that match and marks their steps as changed. */
+function voidDecisions(run, now, match) {
+  for (const d of run.decisions) {
+    if (d.status === 'void' || !match(d)) continue;
+    d.status = 'void';
+    const step = stepOf(run, d.step);
+    if (step) step.updatedAt = now;
+  }
+}
+const voidOpen = (run, now, id) => voidDecisions(run, now, (d) => d.step === id && d.status === 'open');
+/** Open decisions, and approvals that would still count for the step's current try. */
+const voidOpenAndApproved = (run, now, step) => voidDecisions(run, now, (d) => d.step === step.id
+  && (d.status === 'open' || (d.try === step.try && isApproved(d))));
+
+function closeCards(run, now, status, match = () => true) {
+  for (const card of run.agents) if (card.status === 'running' && match(card)) Object.assign(card, { status, updatedAt: now, endedAt: now });
+}
+
+function openDecision(run, now, step, { kind, q, why, options, rec }) {
+  const decision = {
+    id: `${run.id}-d${run.decisions.length + 1}`, step: step.id, try: step.try, kind, q, why,
+    options: options.map(({ label, effect }) => ({ label, effect })), rec,
+    answer: null, status: 'open', askedAt: now, answeredAt: null,
+  };
+  run.decisions.push(decision);
+  step.updatedAt = now;
+  addEvent(run, now, kind === 'ask' ? 'ask' : 'gate', step, { text: q, decision: decision.id });
+  return decision;
+}
+
+/** The one rule for gate, skip and retry. Returns null when approved, else the exit 3 reply. */
+function permit({ run, now }, step, kind, text) {
+  const last = run.decisions.findLast((d) => d.step === step.id && d.try === step.try && d.kind === kind && d.status !== 'void');
+  if (last && isApproved(last)) return null;
+  let decision = last;
+  const wrote = last?.status !== 'open';
+  if (wrote) {
+    if (last && (text === null || text === last.why)) {
+      throw new WfError('E_NEED_NOTE', { ref: refOf(run, step), decision: last.id, flag: kind === 'gate' ? '--note' : '--reason' });
+    }
+    voidDecisions(run, now, (d) => d.step === step.id && d.status === 'open' && isPermit(d));
+    decision = openDecision(run, now, step, {
+      kind, q: permitQuestion(kind, step.title, step.try + 1),
+      why: text ?? (kind === 'retry' ? step.reason : null) ?? PERMIT_WHY[kind],
+      options: PERMIT_OPTIONS[kind], rec: null,
+    });
+  }
+  return {
+    exit: EXIT.waiting, wrote, data: { ref: refOf(run, step), decision: decision.id },
+    lines: [`chờ chủ chốt ${decision.id}: ${decision.q}`, `chạy: wf wait ${decision.id}, được duyệt thì chạy lại lệnh vừa rồi`],
+  };
+}
+
+function downstream(run, id) {
+  const found = new Set([id]);
+  for (let size = 0; size !== found.size;) {
+    size = found.size;
+    for (const s of run.steps) if (s.deps.some((d) => found.has(d))) found.add(s.id);
+  }
+  found.delete(id);
+  return run.steps.filter((s) => found.has(s.id));
+}
+
+function resetStep(run, now, step, isTarget, reason) {
+  const { actor, status } = step;
+  if (isTarget || step.startedAt !== null) step.try += 1;
+  if (isTarget || status !== 'pending') {
+    Object.assign(step, { status: 'pending', actor: null, note: null, evidence: null, reason: null, startedAt: null, endedAt: null, updatedAt: now });
+    addEvent(run, now, isTarget ? 'retry' : 'reset', step, { actor, text: reason });
+  }
+  closeCards(run, now, 'lost', (a) => a.step === step.id);
+  voidOpenAndApproved(run, now, step);
+}
+
+function startCard(run, now, step, { name, kind = 'cli', toolUseId = null }) {
+  const same = run.agents.find((a) => a.step === step.id && a.try === step.try && a.name === name && a.status === 'running');
+  if (same) return same;
+  const card = {
+    id: `a${run.agents.length + 1}`, step: step.id, try: step.try, name, kind, status: 'running', doing: null,
+    toolUseId, agentId: null, startedAt: now, updatedAt: now, endedAt: null,
+  };
+  run.agents.push(card);
+  return card;
+}
+
+// ---- commands ----
+
+const planLines = (run, ready) => {
+  const gates = run.steps.filter((s) => s.gate).map((s) => s.id);
+  return [`${run.id} rev ${run.rev}, ${run.steps.length} bước`, gates.length && `cổng duyệt: ${gates.join(', ')}`, readyLine(ready)].filter(Boolean);
+};
+const readyLine = (ready) => (ready.length ? `làm được: ${ready.join(', ')}` : null);
+/** Last line of `done` and `skip`. */
+const nextLine = (run, ready) => (run.steps.every(isClosed) ? `hết bước: wf finish ${run.id}` : readyLine(ready));
+const reply = (lines, data = {}) => ({ exit: EXIT.ok, wrote: true, lines: lines.filter(Boolean), data });
+
+/** Step of `args.ref`, with a current try. */
+function target({ run }, args, needTry) {
+  const ref = parseRef(args.ref);
+  const step = stepOf(run, ref.step);
+  if (!step) throw new WfError('E_NO_STEP', { ref: args.ref, run: run.id });
+  if (ref.try === null && needTry) throw new WfError('E_NEED_TRY', { ref: args.ref, current: refOf(run, step) });
+  if (ref.try !== null && ref.try !== step.try) throw new WfError('E_OLD_TRY', { ref: args.ref, current: refOf(run, step) });
+  return step;
+}
+function need(run, step, ...statuses) {
+  if (!statuses.includes(step.status)) throw new WfError('E_STATE', { ref: refOf(run, step), status: step.status, need: statuses.join(', ') });
+}
+
+const HANDLERS = {
+  plan(ctx, args) {
+    const { run, meta, now } = ctx;
+    const steps = parseSteps(args.steps, textCollector(), meta.gateIds);
+    if (!Number.isInteger(args.rev)) throw new WfError('E_TYPE', { field: 'rev', need: 'số' });
+    if (args.rev !== run.rev) throw new WfError('E_REV', { run: run.id, rev: run.rev });
+    const input = new Map(steps.map((s) => [s.id, s]));
+    const same = (a, b) => a.title === b.title && a.gate === b.gate && a.deps.length === b.deps.length && a.deps.every((d) => b.deps.includes(d));
+    for (const old of run.steps) {
+      const next = input.get(old.id);
+      if (old.status !== 'pending' && !(next && same(old, next))) throw new WfError('E_LOCKED', { step: old.id });
+      if (!next && old.gate) throw new WfError('E_GATE_KEPT', { step: old.id });
+    }
+    for (const s of steps) if (meta.removedIds.includes(s.id)) throw new WfError('E_ID_USED', { step: s.id });
+
+    const before = new Map(run.steps.map((s) => [s.id, s]));
+    const removed = run.steps.filter((s) => !input.has(s.id)).map((s) => s.id);
+    for (const id of removed) voidOpen(run, now, id);
+    run.steps = steps.map((s) => {
+      const old = before.get(s.id);
+      if (!old) return newStep(s, now);
+      if (same(old, s)) return old;
+      return { ...old, ...s, updatedAt: now };
+    });
+    for (const s of run.steps) if (before.has(s.id) && s !== before.get(s.id)) voidOpenAndApproved(run, now, s);
+    meta.removedIds.push(...removed);
+    rememberGates(ctx);
+    run.rev += 1;
+    addEvent(run, now, 'plan', null, { text: `rev ${run.rev}` });
+    const ready = readyRefs(run);
+    return reply(planLines(run, ready), { rev: run.rev, ready });
+  },
+
+  take({ run, session }) {
+    if (session === null) throw new WfError('E_USAGE', { what: `wf take: thiếu ${ENV.session}` });
+    const wrote = run.session !== session;
+    run.session = session;
+    return { ...reply([`${run.id} đã nhận`]), wrote };
+  },
+
+  start(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args);
+    need(run, step, 'pending');
+    const note = optional('note', args.note);
+    const actor = optional('agentName', args.as) ?? 'main';
+    const missing = step.deps.filter((id) => !isClosed(stepOf(run, id)));
+    if (missing.length) throw new WfError('E_DEPS', { ref: refOf(run, step), deps: missing.join(', ') });
+    const wait = step.gate ? permit(ctx, step, 'gate', note) : null;
+    if (wait) return wait;
+    Object.assign(step, { status: 'running', actor, note, startedAt: now, updatedAt: now });
+    addEvent(run, now, 'start', step, { text: note });
+    const ref = refOf(run, step);
+    return reply([`${ref} bắt đầu: ${step.title}`], { ref });
+  },
+
+  note(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args, true);
+    need(run, step, 'running');
+    const actor = optional('agentName', args.as) ?? step.actor;
+    Object.assign(step, { note: checkText('note', args.note), updatedAt: now });
+    addEvent(run, now, 'note', step, { text: step.note, actor });
+    const ref = refOf(run, step);
+    return reply([`${ref} đã ghi`], { ref });
+  },
+
+  done(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args, true);
+    need(run, step, 'running');
+    const note = checkText('note', args.note);
+    const evidence = checkText('evidence', args.evidence);
+    const ref = refOf(run, step);
+    const open = run.decisions.find((d) => d.step === step.id && d.status === 'open');
+    if (open) throw new WfError('E_OPEN', { ref, decision: open.id });
+    Object.assign(step, { status: 'done', note, evidence, endedAt: now, updatedAt: now });
+    addEvent(run, now, 'done', step, { text: note, evidence });
+    const ready = readyRefs(run);
+    return reply([`${ref} xong`, nextLine(run, ready)], { ref, ready });
+  },
+
+  fail(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args, true);
+    need(run, step, 'running');
+    Object.assign(step, { status: 'failed', reason: checkText('reason', args.reason), endedAt: now, updatedAt: now });
+    voidOpen(run, now, step.id);
+    addEvent(run, now, 'fail', step, { text: step.reason });
+    const ref = refOf(run, step);
+    return reply([`${ref} lỗi: wf retry, wf skip hoặc wf ask`], { ref });
+  },
+
+  skip(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args);
+    need(run, step, 'pending', 'failed');
+    const reason = checkText('reason', args.reason);
+    const wait = step.gate ? permit(ctx, step, 'skip', reason) : null;
+    if (wait) return wait;
+    Object.assign(step, { status: 'skipped', reason, endedAt: now, updatedAt: now });
+    voidOpen(run, now, step.id);
+    closeCards(run, now, 'lost', (a) => a.step === step.id);
+    addEvent(run, now, 'skip', step, { text: reason });
+    const ref = refOf(run, step);
+    const ready = readyRefs(run);
+    return reply([`${ref} bỏ qua`, nextLine(run, ready)], { ref, ready });
+  },
+
+  retry(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args);
+    need(run, step, 'failed', 'done', 'running');
+    const reason = optional('reason', args.reason);
+    const after = downstream(run, step.id);
+    const busy = after.find((s) => s.status === 'running');
+    if (busy) throw new WfError('E_BUSY', { ref: refOf(run, step), step: busy.id });
+    const wait = step.try >= MAX_FREE_TRIES ? permit(ctx, step, 'retry', reason) : null;
+    if (wait) return wait;
+    resetStep(run, now, step, true, reason);
+    for (const s of after) resetStep(run, now, s, false, null);
+    const ref = refOf(run, step);
+    const ready = readyRefs(run);
+    return reply([`${ref} làm lại`, readyLine(ready)], { ref, ready });
+  },
+
+  agent(ctx, args) {
+    const { run, now } = ctx;
+    if (!AGENT_ACTIONS.includes(args.action)) throw new WfError('E_CMD', { what: `agent ${show(args.action)}` });
+    if (args.card != null) throw new WfError('E_CMD', { what: 'agent card' });
+    const step = target(ctx, args, true);
+    const ref = refOf(run, step);
+    if (args.action === 'start') need(run, step, 'running');
+    const name = checkText('agentName', args.name);
+    let card;
+    if (args.action === 'start') card = startCard(run, now, step, { name });
+    else {
+      card = run.agents.find((a) => a.step === step.id && a.try === step.try && a.name === name && a.status === 'running');
+      if (!card) throw new WfError('E_NO_AGENT', { ref, agent: name });
+      if (args.action === 'doing') Object.assign(card, { doing: checkText('doing', args.doing), updatedAt: now });
+      else closeCards(run, now, args.action === 'done' ? 'done' : 'failed', (a) => a === card);
+    }
+    return reply([`${name}: ${args.action}`], { ref, card: { ...card } });
+  },
+
+  ask(ctx, args) {
+    const { run, now } = ctx;
+    const step = target(ctx, args, true);
+    need(run, step, 'running', 'failed');
+    const q = checkText('question', args.q);
+    const why = checkText('why', args.why);
+    checkCount('options', args.options, COUNTS.options);
+    const options = args.options.map((o, i) => {
+      if (!isObject(o)) throw new WfError('E_TYPE', { field: `options[${i}]`, need: '{label, effect}' });
+      return { label: checkText('optionLabel', o.label, `options[${i}]`), effect: checkText('optionEffect', o.effect, `options[${i}]`) };
+    });
+    const rec = args.rec ?? null;
+    if (rec !== null) checkOption('rec', rec, options);
+    const decision = openDecision(run, now, step, { kind: 'ask', q, why, options, rec });
+    return reply([`đã hỏi ${decision.id}`, `chạy: wf wait ${decision.id}`], { ref: refOf(run, step), decision: decision.id });
+  },
+
+  finish({ run, now }) {
+    const left = run.steps.filter((s) => !isClosed(s));
+    if (left.length) throw new WfError('E_UNFINISHED', { run: run.id, steps: left.map((s) => s.id).join(', ') });
+    const open = run.decisions.find((d) => d.status === 'open');
+    if (open) throw new WfError('E_OPEN', { ref: run.id, decision: open.id });
+    run.status = 'done';
+    closeCards(run, now, 'done');
+    addEvent(run, now, 'finish', null);
+    return reply([`${run.id} xong`]);
+  },
+
+  cancel({ run, now }, args) {
+    const reason = checkText('reason', args.reason);
+    run.status = 'cancelled';
+    for (const s of run.steps) if (s.status === 'running') Object.assign(s, { status: 'failed', reason, endedAt: now, updatedAt: now });
+    voidDecisions(run, now, (d) => d.status === 'open');
+    closeCards(run, now, 'lost');
+    addEvent(run, now, 'cancel', null, { text: reason });
+    return reply([`${run.id} đã huỷ`]);
+  },
+};
+
+function rememberGates({ run, meta }) {
+  for (const s of run.steps) if (s.gate && !meta.gateIds.includes(s.id)) meta.gateIds.push(s.id);
+}
+
+function checkOption(what, option, options) {
+  const max = options.length - 1;
+  if (!Number.isInteger(option) || option < 0 || option > max) throw new WfError('E_OPTION', { what, max });
+}
+
+const body = (run, { exit, lines, data }) => ({ ok: true, exit, lines, data: { run: run.id, seq: run.seq, ...data } });
+
+/** The run id a command is about, or null for `new`. Throws for unknown commands and bad refs. */
+export function runIdOf(cmd, args) {
+  if (!COMMANDS.includes(cmd)) throw new WfError('E_CMD', { what: show(cmd) });
+  if (!isObject(args)) throw new WfError('E_TYPE', { field: 'args', need: '{...}' });
+  if (cmd === 'new') return null;
+  if (!['plan', 'take', 'finish', 'cancel'].includes(cmd)) return parseRef(args.ref).run;
+  if (typeof args.run !== 'string') throw new WfError('E_TYPE', { field: 'run', need: 'chữ' });
+  return args.run;
+}
+
+/** `wf new`. ctx: {now, session, cwd, url}. Returns {entry, body}. */
+export function createRun(id, args, { now, session = null, cwd, url }) {
+  if (typeof cwd !== 'string' || !cwd) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
+  checkCount('steps', args.steps, COUNTS.steps);
+  const texts = textCollector();
+  const goal = texts.text('goal', args.goal);
+  const kind = texts.text('kind', args.kind);
+  const steps = parseSteps(args.steps, texts).map((s) => newStep(s, now));
+  const run = {
+    id, goal, kind, cwd, session, rev: 1, seq: 0, status: 'active',
+    steps, decisions: [], agents: [], events: [], createdAt: now, updatedAt: now,
+  };
+  const entry = { v: PROTOCOL, run, meta: { requests: [], gateIds: [], removedIds: [], delivered: [] } };
+  rememberGates(entry);
+  addEvent(run, now, 'new', null, { text: goal });
+  finalize(entry, now);
+  const ready = readyRefs(run);
+  return { entry, body: body(run, reply([...planLines(run, ready), `xem: ${url}/?run=${id}`], { rev: 1, ready })) };
+}
+
+/** Every command except `new`. ctx: {now, session}; only `take` uses the session. Returns {entry, body, wrote}; entry is the old one when nothing was written. */
+export function runCommand(entry, cmd, args, { now, session = null }) {
+  if (entry.run.status !== 'active') throw new WfError('E_RUN_CLOSED', { run: entry.run.id });
+  const draft = structuredClone(entry);
+  const { wrote, ...result } = HANDLERS[cmd]({ run: draft.run, meta: draft.meta, now, session }, args);
+  if (!wrote) return { entry, wrote, body: body(entry.run, result) };
+  finalize(draft, now);
+  return { entry: draft, wrote, body: body(draft.run, result) };
+}
+
+/** The owner's answer. Returns {entry, body}. */
+export function answerDecision(entry, id, { option = null, note = null }, now) {
+  const draft = structuredClone(entry);
+  const { run } = draft;
+  const decision = run.decisions.find((d) => d.id === id);
+  if (!decision) throw new WfError('E_NO_DECISION', { decision: id });
+  if (decision.status === 'answered') throw new WfError('E_ANSWERED', { decision: id });
+  if (decision.status === 'void') throw new WfError('E_VOID', { decision: id, run: run.id });
+  const text = optional('ownerNote', note);
+  if (option !== null || isPermit(decision) || text === null) checkOption(id, option, decision.options);
+  Object.assign(decision, { answer: { option, note: text }, status: 'answered', answeredAt: now });
+  const step = stepOf(run, decision.step);
+  if (step) step.updatedAt = now;
+  addEvent(run, now, 'answer', null, {
+    step: decision.step, try: decision.try, actor: 'owner', text: text ?? decision.options[option].label, decision: id,
+  });
+  finalize(draft, now);
+  return { entry: draft, body: { ok: true, data: { decision } } };
+}
+
+/** Commands of handleHook. A target that is gone or closed is ignored. */
+function applyHook({ run, meta }, now, cmd, args) {
+  if (cmd === 'delivered') {
+    const fresh = run.decisions.filter((d) => d.status === 'answered' && args.decisions.includes(d.id) && !meta.delivered.includes(d.id));
+    meta.delivered.push(...fresh.map((d) => d.id));
+    return fresh.length > 0;
+  }
+  if (run.status !== 'active') return false;
+  if (cmd === 'touch') {
+    const steps = run.steps.filter((s) => s.status === 'running' && args.steps.includes(s.id));
+    for (const s of steps) s.updatedAt = now;
+    return steps.length > 0;
+  }
+  if (cmd !== 'agent') throw new TypeError(`unknown hook command ${cmd}`);
+  if (args.action === 'start') {
+    const step = target({ run }, args);
+    need(run, step, 'running');
+    const kind = clip(args.kind, LIMITS.agentName) || 'general-purpose';
+    const count = run.agents.length;
+    startCard(run, now, step, { name: checkText('agentName', args.name), kind, toolUseId: args.toolUseId ?? null });
+    return run.agents.length > count;
+  }
+  const card = run.agents.find((a) => a.id === args.card && a.status === 'running');
+  if (!card) return false;
+  if (args.action === 'link') Object.assign(card, { agentId: args.agentId ?? null, updatedAt: now });
+  else if (args.action === 'doing') Object.assign(card, { doing: clip(args.doing, LIMITS.doing) || null, updatedAt: now });
+  else {
+    const status = { done: 'done', fail: 'failed', lost: 'lost' }[args.action];
+    if (!status) throw new TypeError(`unknown agent action ${args.action}`);
+    closeCards(run, now, status, (a) => a === card);
+  }
+  return true;
+}
+
+/** All hook commands for one run become one write. Returns the new entry, or null when nothing changed. */
+export function runHookCommands(entry, commands, now) {
+  const draft = structuredClone(entry);
+  let changed = false;
+  for (const { cmd, args } of commands) {
+    try { changed = applyHook(draft, now, cmd, args) || changed; } catch (err) {
+      if (!(err instanceof WfError)) throw err;
+    }
+  }
+  return changed ? finalize(draft, now) : null;
+}

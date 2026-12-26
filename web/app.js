@@ -1,0 +1,619 @@
+// stepgate page. Pure functions first (tested in Node), the DOM only below start().
+import {
+  APP, HEADER, LABELS, LIMITS, SILENT_MS, checkText, graphemes,
+} from '../src/contract.mjs';
+
+const MIN = 60000;
+const ms = (iso) => Date.parse(iso);
+
+/** Default run: newest with an open decision, else newest active, else newest. `runs` is newest first. */
+export const pickRun = (runs) =>
+  (runs.find((r) => r.open > 0) ?? runs.find((r) => r.status === 'active') ?? runs[0])?.id ?? null;
+
+export function duration(value) {
+  const total = Math.max(0, Math.floor(value / MIN));
+  if (total < 1) return '<1 phút';
+  const [d, h, m] = [Math.floor(total / 1440), Math.floor(total / 60) % 24, total % 60];
+  const parts = d ? [[d, 'ngày'], [h, 'giờ']] : [[h, 'giờ'], [m, 'phút']];
+  return parts.filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(' ');
+}
+
+/** Local clock, with the date when it is another day than `now`. */
+export function clock(iso, now) {
+  const [a, b] = [new Date(iso), new Date(now)];
+  const two = (n) => String(n).padStart(2, '0');
+  const time = `${two(a.getHours())}:${two(a.getMinutes())}`;
+  return a.toDateString() === b.toDateString() ? time : `${two(a.getDate())}/${two(a.getMonth() + 1)} ${time}`;
+}
+
+export const stepState = (s) => (s.waiting ? 'waiting' : s.ready ? 'ready' : s.status);
+export const stepLabel = (s) => (s.waiting ? LABELS.waiting : s.ready ? LABELS.ready : LABELS.step[s.status]);
+
+/** Whole minutes without a sign of life, or null when the step is not silent. */
+export function silentMinutes(run, step, now) {
+  if (run.status !== 'active' || step.status !== 'running' || step.waiting || !step.signalAt) return null;
+  const quiet = now - ms(step.signalAt);
+  return quiet >= SILENT_MS ? Math.floor(quiet / MIN) : null;
+}
+
+/** Steps by layer; the plan order is kept inside a column. */
+export function columns(steps) {
+  const out = [];
+  for (const s of steps) (out[s.layer] ??= []).push(s);
+  return out.filter(Boolean);
+}
+
+/** Width class of a column: a step in progress needs room, a quiet one (done, skipped, pending) does not. */
+export function columnClass(col) {
+  const states = col.map(stepState);
+  if (states.some((s) => ['running', 'waiting', 'failed'].includes(s))) return 'col wide';
+  return states.includes('ready') ? 'col next' : 'col';
+}
+
+/** Columns with more than half of their width outside the view, per side. All are {left, right}. */
+export function hiddenColumns(view, cols) {
+  const middles = cols.map((c) => (c.left + c.right) / 2);
+  return { before: middles.filter((x) => x < view.left).length, after: middles.filter((x) => x > view.right).length };
+}
+
+/** The one line of a page without a run, or null. A lost server means nobody knows whether runs exist. */
+export function emptyText({ runs, run, sel, lost, error }) {
+  if (run) return null;
+  if (lost && !runs?.length) return 'Mất kết nối';
+  if (error) return null;
+  if (!runs || sel) return 'Đang tải';
+  return runs.length ? null : 'Chưa có run nào';
+}
+
+export const liveCards = (run, step) => (run.status === 'active' && step.status === 'running'
+  ? run.agents.filter((a) => a.step === step.id && a.try === step.try && a.status === 'running') : []);
+
+const number = (d) => Number(d.id.split('-d')[1]);
+export const openDecisions = (run) => run.decisions.filter((d) => d.status === 'open')
+  .sort((a, b) => ms(a.askedAt) - ms(b.askedAt) || number(a) - number(b));
+
+/** What the owner decided, in one line, or null. */
+export function answerText(d) {
+  if (!d?.answer) return null;
+  const { option, note } = d.answer;
+  return [option === null ? null : d.options[option]?.label, note].filter(Boolean).join('. Dặn: ');
+}
+
+export const EVENT_LABELS = Object.freeze({
+  start: 'Bắt đầu', note: 'Ghi chú', done: LABELS.step.done, fail: LABELS.step.failed, skip: LABELS.step.skipped,
+  retry: 'Làm lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', answer: 'Bạn chốt',
+});
+
+/** Events of a step by try, newest try first, oldest event first: [{try, items: [{at, type, label, text, evidence}]}]. */
+export function history(run, stepId) {
+  const tries = new Map();
+  const decisions = new Map(run.decisions.map((d) => [d.id, d]));
+  for (const ev of run.events) {
+    if (ev.step !== stepId) continue;
+    if (!tries.has(ev.try)) tries.set(ev.try, []);
+    const text = ev.type === 'answer' ? answerText(decisions.get(ev.decision)) ?? ev.text : ev.text;
+    tries.get(ev.try).push({ at: ev.at, type: ev.type, label: EVENT_LABELS[ev.type] ?? ev.type, text, evidence: ev.evidence });
+  }
+  return [...tries].sort(([a], [b]) => b - a).map(([n, items]) => ({ try: n, items }));
+}
+
+/** Evidence as [{text, href|null}]; only http:// and https:// become links. */
+export function linkParts(text) {
+  const out = [];
+  let from = 0;
+  for (const m of text.matchAll(/\bhttps?:\/\/[^\s<>"]+/gi)) {
+    let url = m[0].replace(/[.,;:!?'”’]+$/u, '');
+    if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
+    if (!URL.canParse(url)) continue;
+    if (m.index > from) out.push({ text: text.slice(from, m.index), href: null });
+    out.push({ text: url, href: url });
+    from = m.index + url.length;
+  }
+  if (from < text.length) out.push({ text: text.slice(from), href: null });
+  return out;
+}
+
+/** The field may hold line breaks (paste, Enter); the contract wants one line. */
+export const cleanNote = (text) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').normalize('NFC').trim();
+export const noteLength = (text) => graphemes(cleanNote(text)).length;
+
+/** Body of an answer without its request id. Throws WfError when the note breaks the contract. */
+export function answerBody(option, text) {
+  const note = cleanNote(text);
+  return { option, note: note || option === null ? checkText('ownerNote', note) : null };
+}
+
+/** A named rule or server error. A timeout is a DOMException, whose `code` is a number: that is a lost request. */
+export const isServerError = (err) => typeof err.code === 'string';
+
+export const totalOpen = (runs) => runs.reduce((n, r) => n + r.open, 0);
+export const pageTitle = (runs, run) => {
+  const open = totalOpen(runs);
+  return open ? `(${open}) Cần bạn chốt` : run ? `${run.goal} · ${APP}` : APP;
+};
+
+export const cancelText = (run) => (run.status === 'cancelled'
+  ? run.events.findLast((ev) => ev.type === 'cancel')?.text ?? null : null);
+
+/**
+ * SVG path from the right side of box `from` to the left side of box `to`. `cols` = boxes {id,x,y,w,h} per layer.
+ * Columns in between are crossed through a gap between cards, so a line never hides behind an unrelated step.
+ */
+export function edgePath(cols, from, to) {
+  const at = (id) => { const i = cols.findIndex((c) => c.some((b) => b.id === id)); return [i, cols[i].find((b) => b.id === id)]; };
+  const [i, a] = at(from);
+  const [j, b] = at(to);
+  const port = (box) => box.y + Math.min(box.h / 2, 24);
+  let [x, y] = [a.x + a.w, port(a)];
+  const end = port(b);
+  let path = `M${x} ${y}`;
+  const curve = (x2, y2) => { const mid = (x + x2) / 2; path += ` C${mid} ${y} ${mid} ${y2} ${x2} ${y2}`; [x, y] = [x2, y2]; };
+  for (let k = i + 1; k < j; k += 1) {
+    const col = cols[k];
+    const want = y + (end - y) / (j - k + 1);
+    const gaps = [col[0].y - 7, ...col.map((box, n) => (col[n + 1] ? (box.y + box.h + col[n + 1].y) / 2 : box.y + box.h + 7))];
+    const gap = gaps.reduce((p, q) => (Math.abs(q - want) < Math.abs(p - want) ? q : p));
+    curve(col[0].x, gap);
+    x = col[0].x + col[0].w;
+    path += ` H${x}`;
+  }
+  curve(b.x, end);
+  return path;
+}
+
+// ---------------------------------------------------------------- DOM
+
+const SVG = 'http://www.w3.org/2000/svg';
+const h = (tag, props, ...kids) => ({ tag, props: props ?? {}, kids });
+
+/** Keyed patch: nodes that stay are never moved or rebuilt, so focus, caret, scroll and drafts survive. */
+function patch(el, kids) {
+  const old = new Map();
+  for (const node of el.childNodes) old.set(node.wfKey, node);
+  const counts = {};
+  const nodes = kids.flat(Infinity).filter((k) => k != null && k !== false && k !== '').map((kid) => {
+    const text = typeof kid !== 'object';
+    const tag = text ? '#' : kid.tag;
+    const key = `${tag}:${kid.props?.key ?? `/${counts[tag] = (counts[tag] ?? 0) + 1}`}`;
+    let node = old.get(key);
+    if (text) {
+      node ??= document.createTextNode('');
+      if (node.data !== String(kid)) node.data = String(kid);
+    } else {
+      if (!node) {
+        node = tag === 'svg' ? document.createElementNS(SVG, tag) : document.createElement(tag);
+        node.wfOn = {};
+        Object.assign(node, kid.props.init);
+      }
+      setProps(node, kid.props);
+      if (!kid.props.raw) patch(node, kid.kids);
+    }
+    node.wfKey = key;
+    return node;
+  });
+  const keep = new Set(nodes);
+  for (const node of [...el.childNodes]) if (!keep.has(node)) node.remove();
+  nodes.forEach((node, i) => { if (el.childNodes[i] !== node) el.insertBefore(node, el.childNodes[i] ?? null); });
+}
+
+function setProps(el, { key, init, raw, on = {}, ...attrs }) {
+  for (const type of Object.keys(on)) {
+    if (!(type in el.wfOn)) el.addEventListener(type, (ev) => el.wfOn[type]?.(ev));
+  }
+  el.wfOn = on;
+  for (const name of el.wfAttrs ?? []) if (!(name in attrs)) el.removeAttribute(name);
+  el.wfAttrs = Object.keys(attrs);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value == null || value === false) el.removeAttribute(name);
+    else if (el.getAttribute(name) !== (value === true ? '' : String(value))) el.setAttribute(name, value === true ? '' : value);
+  }
+}
+
+function start() {
+  const $ = (id) => document.getElementById(id);
+  const app = $('app');
+  const state = {
+    runs: null, run: null, got: 0, sel: new URLSearchParams(location.search).get('run'),
+    step: null, hover: null, menu: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
+  };
+  const drafts = new Map(); // decision id -> {text, sending, sent, error, request}
+  const draft = (id) => { if (!drafts.has(id)) drafts.set(id, { text: '' }); return drafts.get(id); };
+  let shown = ''; // decision ids on screen
+  let calmUntil = 0; // clicks are ignored while decision cards have just moved
+  let spoken = '';
+  let placed = null; // graph that was scrolled to the current step
+  let focusNext = false;
+
+  const now = () => (state.run ? ms(state.run.now) + Math.max(0, Date.now() - state.got) : Date.now());
+
+  // ---- data
+
+  async function get(path) {
+    const res = await fetch(path, { signal: AbortSignal.timeout(10000) });
+    const body = await res.json();
+    if (!res.ok) throw Object.assign(new Error(body.error?.message ?? `HTTP ${res.status}`), { code: body.error?.code });
+    return body;
+  }
+
+  let busy = false;
+  let again = null;
+  let retry = null;
+  /** One refresh at a time; calls made meanwhile are merged into one more round. */
+  async function refresh(force = false) {
+    if (busy) { again = again || force; return; }
+    busy = true;
+    try {
+      const { runs } = await get('/api/runs');
+      state.runs = runs;
+      state.sel ??= pickRun(runs);
+      const { sel } = state;
+      const item = runs.find((r) => r.id === sel);
+      if (sel && (force || state.run?.id !== sel || !item || item.seq > state.run.seq)) {
+        const run = await get(`/api/runs/${encodeURIComponent(sel)}`);
+        const stale = state.run?.id === sel && run.seq < state.run.seq && !force;
+        if (state.sel === sel && !stale) Object.assign(state, { run, got: Date.now() });
+      }
+      state.error = null;
+    } catch (err) {
+      if (isServerError(err)) { state.error = err.message; if (state.run?.id !== state.sel) state.run = null; }
+      clearTimeout(retry);
+      if (err.code !== 'E_NO_RUN') retry = setTimeout(refresh, 2000, force);
+    }
+    busy = false;
+    render();
+    if (again !== null) { const next = again; again = null; refresh(next); }
+  }
+
+  function connect() {
+    const source = new EventSource('/api/events');
+    const slow = setTimeout(() => { state.lost = true; render(); }, 1500);
+    source.onopen = () => { clearTimeout(slow); state.lost = false; refresh(true); };
+    source.onmessage = (ev) => {
+      const { run, seq } = JSON.parse(ev.data);
+      const known = Math.max(state.runs?.find((r) => r.id === run)?.seq ?? 0, state.run?.id === run ? state.run.seq : 0);
+      if (seq > known) refresh();
+    };
+    source.onerror = () => {
+      clearTimeout(slow);
+      state.lost = true;
+      render();
+      if (source.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // the browser gives up after a bad reply
+    };
+  }
+
+  function select(id, push = true) {
+    if (push && id !== state.sel) window.history.pushState(null, '', `?run=${id}`);
+    Object.assign(state, { sel: id, menu: false, step: null, hover: null, error: null });
+    if (state.run?.id !== id) state.run = null;
+    render();
+    refresh();
+  }
+
+  async function answer(d, option, ev) {
+    const mine = draft(d.id);
+    // The second click of a double click, or a card that just slid under the pointer, must not approve anything.
+    if (ev.detail > 1 || Date.now() < calmUntil || mine.sending || mine.sent) return;
+    const key = ev.currentTarget.dataset.f;
+    try {
+      const body = answerBody(option, mine.text);
+      const same = JSON.stringify(body);
+      if (mine.request?.same !== same) mine.request = { same, id: crypto.randomUUID() };
+      Object.assign(mine, { sending: true, error: null });
+      render();
+      const res = await fetch(`/api/decisions/${d.id}/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [HEADER]: '1' },
+        body: JSON.stringify({ id: mine.request.id, ...body }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const reply = await res.json();
+      if (!reply.ok) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
+      Object.assign(mine, { sending: false, sent: true, text: '' });
+      focusNext = true;
+    } catch (err) {
+      Object.assign(mine, { sending: false, error: isServerError(err) ? err.message : 'Chưa gửi được, bấm lại để gửi' });
+    }
+    render();
+    if (mine.error) focusOn(key);
+    refresh();
+  }
+
+  // ---- view
+
+  const focusOn = (key) => key && app.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { 'aria-hidden': 'true' }), label);
+  const evidence = (text) => linkParts(text).map((p) => (p.href
+    ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.text) : p.text));
+  const titleOf = (id) => state.run.steps.find((s) => s.id === id)?.title ?? id;
+
+  function openStep(id) {
+    state.step = state.step === id ? null : id;
+    render();
+    if (state.step) { focusOn('detail'); showStep(id); } else focusOn(`step:${id}`);
+  }
+  function closeStep() {
+    const id = state.step;
+    state.step = null;
+    render();
+    focusOn(`step:${id}`);
+  }
+  function showStep(id) {
+    const graph = app.querySelector('.graph');
+    const box = app.querySelector(`[data-step="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    if (!box) return;
+    const view = graph.getBoundingClientRect();
+    if (box.left < view.left) graph.scrollLeft -= view.left - box.left + 24;
+    else if (box.right > view.right) graph.scrollLeft += box.right - view.right + 24;
+  }
+
+  function topBar() {
+    const { runs, sel } = state;
+    const others = runs.filter((r) => r.id !== sel && r.open > 0);
+    return h('header', { key: 'top', class: 'top' },
+      h('button', {
+        key: 'menu', class: 'plain', 'data-f': 'menu', 'aria-expanded': String(state.menu), 'aria-controls': 'runs',
+        on: { click: () => { state.menu = !state.menu; render(); } },
+      }, h('b', null, sel), ` / ${runs.length} run`, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+      others.length > 0 && h('button', { key: 'other', class: 'other', 'data-f': 'other', on: { click: () => select(others[0].id) } },
+        `Run khác chờ bạn: ${totalOpen(others)}`),
+      state.lost && h('span', { key: 'lost', class: 'lost', role: 'status' }, 'Mất kết nối'),
+      state.menu && h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Chọn run' }, runs.map((r) => h('a', {
+        key: r.id, href: `?run=${r.id}`, 'data-f': `run:${r.id}`, 'aria-current': r.id === sel ? 'page' : null,
+        on: { click: (ev) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; ev.preventDefault(); select(r.id); focusOn('menu'); } },
+      },
+      h('span', { class: 'goal' }, r.goal),
+      h('span', { class: 'meta' }, `${r.id} · ${LABELS.run[r.status]} · ${r.progress.done}/${r.progress.total}`),
+      r.open > 0 && h('span', { class: 'badge' }, `${r.open} chờ bạn`)))));
+  }
+
+  function decisionCard(d, at) {
+    const mine = draft(d.id);
+    const gone = d.status !== 'open';
+    const off = Boolean(mine.sending || mine.sent);
+    const length = noteLength(mine.text);
+    const id = `note-${d.id}`;
+    const send = (option) => ({ click: (ev) => answer(d, option, ev) });
+    const known = state.run.steps.some((s) => s.id === d.step);
+    return h('article', { key: d.id, class: 'decision', 'aria-labelledby': `q-${d.id}`, 'aria-busy': mine.sending ? 'true' : null },
+      h('p', { key: 'where', class: 'where' },
+        known ? h('button', { class: 'plain link', 'data-f': `where:${d.id}`, on: { click: () => openStep(d.step) } }, titleOf(d.step)) : h('span', null, d.step),
+        d.try > 1 && h('span', { class: 'tag' }, `Lần ${d.try}`),
+        !gone && h('span', { class: 'age' }, `chờ ${duration(at - ms(d.askedAt))}`)),
+      h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
+      h('p', { key: 'why', class: 'why' }, d.why),
+      gone
+        ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
+        : h('div', { key: 'options', class: 'options' }, d.options.map((o, i) => h('button', {
+          key: i, class: d.rec === i ? 'option rec' : 'option', disabled: off, 'data-f': `${d.id}:${i}`, on: send(i),
+        }, h('span', { class: 'label' }, h('b', null, o.label), d.rec === i && h('em', null, 'Nên chọn')), h('span', { class: 'effect' }, o.effect)))),
+      h('div', { key: 'note', class: 'note' },
+        h('label', { for: id }, gone ? 'Bạn đang viết dở' : 'Dặn thêm', !gone && h('small', null, 'gửi kèm lựa chọn')),
+        h('span', { class: length > LIMITS.ownerNote ? 'count over' : 'count', id: `count-${d.id}` }, `${length}/${LIMITS.ownerNote}`),
+        h('textarea', {
+          id, rows: '2', 'data-f': id, readonly: off || gone, 'aria-describedby': `count-${d.id}`, init: { value: mine.text },
+          'aria-invalid': length > LIMITS.ownerNote ? 'true' : null,
+          on: { input: (ev) => { mine.text = ev.target.value; render(); } },
+        }),
+        gone ? h('button', { class: 'second', 'data-f': `drop:${d.id}`, on: { click: () => { mine.text = ''; focusNext = true; render(); } } }, 'Bỏ nháp')
+          : d.kind === 'ask' && h('button', { class: 'second', disabled: off || length === 0, 'data-f': `${d.id}:x`, on: send(null) }, 'Trả lời khác')),
+      (mine.sending || mine.sent) && h('p', { key: 'state', class: 'sent', role: 'status' }, mine.sent ? 'Đã gửi' : 'Đang gửi'),
+      mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error));
+  }
+
+  function stepCard(s, at, near) {
+    const { run } = state;
+    const cards = liveCards(run, s);
+    const quiet = silentMinutes(run, s, at);
+    const live = run.status === 'active' && s.status === 'running';
+    return h('li', {
+      key: s.id, class: `step${live ? ' live' : ''}${near.get(s.id) ?? ''}`, 'data-step': s.id, 'data-s': stepState(s),
+    },
+    h('div', { class: 'head' },
+      status(stepState(s), stepLabel(s)),
+      s.try > 1 && h('span', { key: 'try', class: 'tag' }, `Lần ${s.try}`),
+      s.gate && h('span', { key: 'gate', class: 'tag gate' }, 'Cổng duyệt'),
+      live && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt)))),
+    h('button', { class: 'plain title', 'data-f': `step:${s.id}`, 'aria-expanded': String(state.step === s.id), on: { click: () => openStep(s.id) } }, s.title),
+    quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `im ${quiet} phút`),
+    live && s.note && h('p', { key: 'note', class: 'text' }, s.note),
+    s.status === 'failed' && s.reason && h('p', { key: 'reason', class: 'text reason' }, s.reason),
+    cards.length > 0 && h('ul', { key: 'agents', class: 'agents', 'aria-label': `${cards.length} agent` }, cards.map((a) => h('li', { key: a.id },
+      h('b', null, a.name), h('span', { class: 'age' }, duration(at - ms(a.startedAt))),
+      h('span', { class: 'doing' }, a.doing ?? 'chưa báo đang làm gì')))));
+  }
+
+  function detail(at) {
+    const { run, step: id } = state;
+    const s = run.steps.find((x) => x.id === id);
+    const fact = (name, ...value) => h('div', { key: name }, h('dt', null, name), h('dd', null, ...value));
+    const links = (ids) => ids.map((x) => h('button', { key: x, class: 'plain link', 'data-f': `to:${x}`, on: { click: () => openStep(x) } },
+      status(stepState(run.steps.find((y) => y.id === x)), titleOf(x))));
+    const cards = run.agents.filter((a) => a.step === id).sort((a, b) => b.try - a.try || ms(a.startedAt) - ms(b.startedAt));
+    const decisions = run.decisions.filter((d) => d.step === id);
+    const after = run.steps.filter((x) => x.deps.includes(id)).map((x) => x.id);
+    const many = (s?.try ?? 1) > 1;
+    return h('aside', { key: `detail:${run.id}:${id}`, class: 'detail', 'aria-label': 'Chi tiết bước' },
+      h('div', { class: 'bar' },
+        h('h2', { tabindex: '-1', 'data-f': 'detail' }, s?.title ?? id),
+        h('button', { class: 'second', 'data-f': 'close', on: { click: closeStep } }, 'Đóng')),
+      s ? h('p', { key: 'state', class: 'head' }, status(stepState(s), stepLabel(s)), many && h('span', { class: 'tag' }, `Lần ${s.try}`),
+        s.gate && h('span', { class: 'tag gate' }, 'Cổng duyệt'),
+        s.startedAt && (s.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((s.endedAt ? ms(s.endedAt) : at) - ms(s.startedAt))))
+        : h('p', { key: 'state', class: 'text' }, 'Bước đã bỏ khỏi kế hoạch'),
+      s && h('dl', { key: 'facts' },
+        s.note && fact(s.status === 'done' ? 'Kết quả' : 'Ghi chú', s.note),
+        s.evidence && fact('Bằng chứng', evidence(s.evidence)),
+        s.reason && fact('Lý do', s.reason),
+        s.actor && s.actor !== 'main' && fact('Người làm', s.actor),
+        s.deps.length > 0 && fact('Cần xong trước', links(s.deps)),
+        after.length > 0 && fact('Bước sau', links(after))),
+      decisions.length > 0 && h('section', { key: 'decisions' }, h('h3', null, 'Bạn quyết'), h('ul', { class: 'rows' }, decisions.map((d) => h('li', { key: d.id },
+        h('span', null, d.q),
+        h('b', { class: d.status === 'open' ? 'wait' : null }, d.status === 'open' ? LABELS.waiting : d.status === 'void' ? 'Không cần chốt nữa' : answerText(d)))))),
+      cards.length > 0 && h('section', { key: 'cards' }, h('h3', null, 'Agent'), h('ul', { class: 'rows' }, cards.map((a) => h('li', { key: a.id },
+        h('span', { class: 'head' }, h('b', null, a.name), status(a.status, LABELS.agent[a.status]), many && h('span', { class: 'tag' }, `Lần ${a.try}`),
+          (a.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((a.endedAt ? ms(a.endedAt) : at) - ms(a.startedAt)))),
+        a.doing && h('span', { class: 'doing' }, a.doing))))),
+      h('section', { key: 'history' }, history(run, id).map((t) => [
+        h('h3', { key: `t${t.try}` }, `Diễn biến${many ? ` lần ${t.try}` : ''}`),
+        h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', null,
+          h('time', { datetime: ev.at }, clock(ev.at, at)),
+          h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
+      ])));
+  }
+
+  /** Class of each step near the hovered, focused or selected one. */
+  function neighbours() {
+    const near = new Map();
+    const id = state.hover ?? state.step;
+    const s = state.run.steps.find((x) => x.id === id);
+    if (state.step) near.set(state.step, ' open');
+    if (!s) return near;
+    for (const x of state.run.steps) {
+      if (s.deps.includes(x.id) || x.deps.includes(id)) near.set(x.id, `${near.get(x.id) ?? ''} near`);
+    }
+    return near;
+  }
+
+  function runView() {
+    const { run } = state;
+    const at = now();
+    const ids = new Set(openDecisions(run).map((d) => d.id));
+    const asked = run.decisions.filter((d) => ids.has(d.id) || (drafts.get(d.id)?.text.trim() && !drafts.get(d.id).sent))
+      .sort((a, b) => ms(a.askedAt) - ms(b.askedAt) || number(a) - number(b));
+    const order = `${run.id}|${asked.map((d) => d.id)}`;
+    if (order !== shown) { if (shown.startsWith(`${run.id}|`) && asked.length) calmUntil = Date.now() + 700; shown = order; }
+    const near = neighbours();
+    const why = cancelText(run);
+    return [
+      asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
+        h('h2', { id: 'decide' }, 'Cần bạn chốt', ids.size > 1 && h('span', { class: 'badge' }, ids.size)),
+        h('div', { class: 'decisions' }, asked.map((d) => decisionCard(d, at)))),
+      h('section', { key: 'goal', class: 'run' },
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, run.goal),
+        h('p', { class: 'meta' }, h('span', { class: 'tag' }, run.kind), h('b', null, `${run.progress.done}/${run.progress.total}`), h('span', { 'data-run': run.status }, LABELS.run[run.status])),
+        why && h('p', { key: 'why', class: 'text reason' }, why)),
+      h('div', { key: 'work', class: state.step ? 'work split' : 'work' },
+        state.before > 0 && h('button', { key: 'before', class: 'plain before', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} chặng trước`),
+        h('div', { key: 'graph', class: 'graph', on: { scroll: countHidden } }, h('div', { class: 'canvas' },
+          h('svg', { raw: true, class: 'edges', 'aria-hidden': 'true' }),
+          h('ol', { class: 'cols' }, columns(run.steps).map((col, i) => h('li', {
+            key: i, class: columnClass(col), 'aria-label': `Chặng ${i + 1}`,
+          }, h('ul', null, col.map((s) => stepCard(s, at, near)))))))),
+        state.after > 0 && h('button', { key: 'after', class: 'plain after', 'data-f': 'after', on: { click: showLast } }, `${state.after} chặng sau →`),
+        state.step && detail(at)),
+    ];
+  }
+
+  function render() {
+    const active = document.activeElement;
+    const key = active?.dataset?.f;
+    const { run } = state;
+    const runs = state.runs ?? [];
+    const empty = emptyText(state);
+    patch(app, [
+      runs.length > 0 && topBar(),
+      state.error && empty === null && h('p', { key: 'error', class: 'error', role: 'alert' }, state.error),
+      empty !== null && h('p', { key: 'empty', class: 'empty', role: 'status' }, empty),
+      run && h('main', { key: run.id }, runView()),
+    ]);
+    if (key && document.activeElement !== active) focusOn(key);
+    if (focusNext && run && !openDecisions(run).some((d) => drafts.get(d.id)?.sent)) {
+      focusNext = false;
+      focusOn(openDecisions(run)[0] ? `q:${openDecisions(run)[0].id}` : 'goal');
+    }
+    const graph = app.querySelector('.graph');
+    if (graph && placed !== graph) {
+      placed = graph;
+      place();
+      watch.disconnect();
+      watch.observe(graph); // a canvas wider than the page keeps its size when the window changes
+      watch.observe(graph.firstChild);
+    }
+    drawEdges();
+    countHidden();
+    const title = pageTitle(runs, run);
+    if (document.title !== title) document.title = title;
+    const open = totalOpen(runs);
+    setIcon(open);
+    const say = open ? `Cần bạn chốt: ${open}` : '';
+    if (say !== spoken) { spoken = say; $('say').textContent = say; }
+  }
+
+  /** First view of a run: bring the current step into the scroller, with a bit of what came before. */
+  function place() {
+    const graph = app.querySelector('.graph');
+    const col = graph.querySelector('[data-s=waiting], [data-s=running]') ?? graph.querySelector('[data-s=failed], [data-s=ready]');
+    if (col) graph.scrollLeft += col.getBoundingClientRect().left - graph.getBoundingClientRect().left - 150;
+  }
+
+  /** Hidden columns may end exactly at a gap, so their number is written out. */
+  function countHidden() {
+    const graph = app.querySelector('.graph');
+    if (!graph) return;
+    const { before, after } = hiddenColumns(graph.getBoundingClientRect(), [...graph.querySelectorAll('.col')].map((col) => col.getBoundingClientRect()));
+    if (before !== state.before || after !== state.after) { Object.assign(state, { before, after }); render(); }
+  }
+  function showFirst() {
+    app.querySelector('.graph').scrollLeft = 0;
+    focusOn(`step:${columns(state.run.steps)[0][0].id}`);
+  }
+  function showLast() {
+    const graph = app.querySelector('.graph');
+    graph.scrollLeft = graph.scrollWidth;
+    focusOn(`step:${columns(state.run.steps).at(-1)[0].id}`);
+  }
+
+  function drawEdges() {
+    const svg = app.querySelector('.edges');
+    if (!svg || getComputedStyle(svg).display === 'none') return;
+    const base = svg.getBoundingClientRect();
+    const cols = [...app.querySelectorAll('.col')].map((col) => [...col.querySelectorAll('.step')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { id: el.dataset.step, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
+    }));
+    const id = state.hover ?? state.step;
+    const edges = state.run.steps.flatMap((s) => s.deps.map((dep) => ({ hot: s.id === id || dep === id, d: edgePath(cols, dep, s.id) })))
+      .sort((a, b) => a.hot - b.hot);
+    while (svg.childNodes.length > edges.length) svg.lastChild.remove();
+    edges.forEach((edge, i) => {
+      const path = svg.childNodes[i] ?? svg.appendChild(document.createElementNS(SVG, 'path'));
+      if (path.getAttribute('d') !== edge.d) path.setAttribute('d', edge.d);
+      path.classList.toggle('hot', edge.hot);
+    });
+  }
+
+  let icon = null;
+  function setIcon(open) {
+    if (icon === open) return;
+    icon = open;
+    const mark = open
+      ? `<circle cx="16" cy="16" r="16" fill="#c2410c"/><text x="16" y="23" font-family="system-ui" font-size="20" font-weight="700" text-anchor="middle" fill="#fff">${open > 9 ? '9+' : open}</text>`
+      : '<path d="M5 17l7 7L27 8" fill="none" stroke="#3b74d8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>';
+    $('icon').href = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="${SVG}" viewBox="0 0 32 32">${mark}</svg>`)}`;
+  }
+
+  // ---- events
+
+  const watch = new ResizeObserver(() => { drawEdges(); countHidden(); });
+  const hover = (id) => { if (state.hover !== id) { state.hover = id; render(); } };
+  const stepAt = (target) => target.closest?.('[data-step]')?.dataset.step ?? null;
+  app.addEventListener('mouseover', (ev) => hover(stepAt(ev.target)));
+  app.addEventListener('mouseleave', () => hover(null));
+  app.addEventListener('focusin', (ev) => hover(stepAt(ev.target)));
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || ev.isComposing) return;
+    if (state.menu) { state.menu = false; render(); focusOn('menu'); } else if (state.step) closeStep();
+  });
+  document.addEventListener('click', (ev) => {
+    if (state.menu && !ev.composedPath().some((el) => el.classList?.contains('top'))) { state.menu = false; render(); }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+  window.addEventListener('popstate', () => select(new URLSearchParams(location.search).get('run') ?? pickRun(state.runs ?? []), false));
+  setInterval(render, 5000);
+  setTimeout(render, 300); // a slow first load says so instead of staying empty
+  connect();
+  refresh();
+}
+
+if (typeof document !== 'undefined') start();

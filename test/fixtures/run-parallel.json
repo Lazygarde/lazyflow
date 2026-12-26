@@ -1,0 +1,341 @@
+{
+  "id": "r7k2",
+  "goal": "Thêm đăng nhập bằng Google",
+  "kind": "feature",
+  "cwd": "/Users/me/code/shop",
+  "session": "5b1f0c1e-7a52-4a0e-9d1b-0f7c2f1a7k21",
+  "rev": 1,
+  "seq": 40,
+  "status": "active",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "Chốt luồng đăng nhập",
+      "deps": [],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Dùng OAuth có PKCE, không lưu mật khẩu",
+      "evidence": "docs/login.md:12",
+      "reason": null,
+      "startedAt": "2026-12-26T08:19:00.000Z",
+      "endedAt": "2026-12-26T08:25:00.000Z",
+      "updatedAt": "2026-12-26T08:25:00.000Z",
+      "layer": 0,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s2",
+      "title": "Viết API đăng nhập",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "running",
+      "try": 1,
+      "actor": "main",
+      "note": "Xong /auth/start, đang làm /auth/callback",
+      "evidence": null,
+      "reason": null,
+      "startedAt": "2026-12-26T08:26:00.000Z",
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:51:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": "2026-12-26T08:59:48.000Z"
+    },
+    {
+      "id": "s3",
+      "title": "Làm nút đăng nhập",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "running",
+      "try": 1,
+      "actor": "main",
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": "2026-12-26T08:26:00.000Z",
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:56:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": true,
+      "signalAt": "2026-12-26T08:57:00.000Z"
+    },
+    {
+      "id": "s4",
+      "title": "Thêm cột google_id",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Cột mới cho phép trống, dữ liệu cũ giữ nguyên",
+      "evidence": "db/012_google_id.sql:1",
+      "reason": null,
+      "startedAt": "2026-12-26T08:27:00.000Z",
+      "endedAt": "2026-12-26T08:39:00.000Z",
+      "updatedAt": "2026-12-26T08:39:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s5",
+      "title": "Ghép nút với API",
+      "deps": [
+        "s2",
+        "s3"
+      ],
+      "gate": false,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:18:00.000Z",
+      "layer": 2,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s6",
+      "title": "Chạy test đầu cuối",
+      "deps": [
+        "s4",
+        "s5"
+      ],
+      "gate": false,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:18:00.000Z",
+      "layer": 3,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s7",
+      "title": "Phát hành lên prod",
+      "deps": [
+        "s6"
+      ],
+      "gate": true,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:18:00.000Z",
+      "layer": 4,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    }
+  ],
+  "decisions": [
+    {
+      "id": "r7k2-d1",
+      "step": "s3",
+      "try": 1,
+      "kind": "ask",
+      "q": "Email Google trùng tài khoản cũ thì làm gì?",
+      "why": "Khoảng 300 khách đang có cả hai",
+      "options": [
+        {
+          "label": "Gộp tài khoản",
+          "effect": "Khách thấy đủ đơn cũ, cần xác nhận mật khẩu"
+        },
+        {
+          "label": "Tạo mới",
+          "effect": "Nhanh hơn, khách có hai tài khoản"
+        },
+        {
+          "label": "Báo lỗi",
+          "effect": "An toàn nhất, khách phải đăng nhập cách cũ"
+        }
+      ],
+      "rec": 0,
+      "answer": null,
+      "status": "open",
+      "askedAt": "2026-12-26T08:56:00.000Z",
+      "answeredAt": null
+    }
+  ],
+  "agents": [
+    {
+      "id": "a1",
+      "step": "s2",
+      "try": 1,
+      "name": "API callback",
+      "kind": "general-purpose",
+      "status": "running",
+      "doing": "Edit callback.ts",
+      "toolUseId": "toolu_0111",
+      "agentId": "a4d2c8f1e0b311",
+      "startedAt": "2026-12-26T08:30:00.000Z",
+      "updatedAt": "2026-12-26T08:59:48.000Z",
+      "endedAt": null
+    },
+    {
+      "id": "a2",
+      "step": "s2",
+      "try": 1,
+      "name": "Test API",
+      "kind": "general-purpose",
+      "status": "running",
+      "doing": "Bash npm test -- auth",
+      "toolUseId": "toolu_0112",
+      "agentId": "a4d2c8f1e0b312",
+      "startedAt": "2026-12-26T08:32:00.000Z",
+      "updatedAt": "2026-12-26T08:59:18.000Z",
+      "endedAt": null
+    },
+    {
+      "id": "a3",
+      "step": "s3",
+      "try": 1,
+      "name": "Nút Google",
+      "kind": "general-purpose",
+      "status": "running",
+      "doing": "Read LoginForm.tsx",
+      "toolUseId": "toolu_0113",
+      "agentId": "a4d2c8f1e0b313",
+      "startedAt": "2026-12-26T08:27:00.000Z",
+      "updatedAt": "2026-12-26T08:57:00.000Z",
+      "endedAt": null
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-12-26T08:18:00.000Z",
+      "type": "new",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": "Thêm đăng nhập bằng Google",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-26T08:19:00.000Z",
+      "type": "start",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-26T08:25:00.000Z",
+      "type": "done",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": "Dùng OAuth có PKCE, không lưu mật khẩu",
+      "evidence": "docs/login.md:12",
+      "decision": null
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-26T08:26:00.000Z",
+      "type": "start",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-26T08:26:00.000Z",
+      "type": "start",
+      "step": "s3",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-26T08:27:00.000Z",
+      "type": "start",
+      "step": "s4",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-26T08:39:00.000Z",
+      "type": "done",
+      "step": "s4",
+      "try": 1,
+      "actor": "main",
+      "text": "Cột mới cho phép trống, dữ liệu cũ giữ nguyên",
+      "evidence": "db/012_google_id.sql:1",
+      "decision": null
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-26T08:51:00.000Z",
+      "type": "note",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": "Xong /auth/start, đang làm /auth/callback",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-26T08:56:00.000Z",
+      "type": "ask",
+      "step": "s3",
+      "try": 1,
+      "actor": "main",
+      "text": "Email Google trùng tài khoản cũ thì làm gì?",
+      "evidence": null,
+      "decision": "r7k2-d1"
+    }
+  ],
+  "createdAt": "2026-12-26T08:18:00.000Z",
+  "updatedAt": "2026-12-26T08:59:48.000Z",
+  "now": "2026-12-26T09:00:00.000Z",
+  "progress": {
+    "done": 2,
+    "total": 7
+  },
+  "open": 1
+}

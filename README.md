@@ -1,0 +1,61 @@
+# stepgate
+
+AI agent tự viết workflow cho việc của nó. Code bắt nó làm đúng workflow. Bạn xem từng bước và từng subagent chạy trực tiếp trên một trang web local, và chốt những chỗ cần chốt.
+
+Cần Node >= 24. Không có dependency.
+
+## Cài: 3 lệnh
+
+```sh
+ln -s "$PWD/bin/wf.mjs" ~/.local/bin/wf
+wf install --project ~/code/shop
+wf ui
+```
+
+- Lệnh 1 chạy trong thư mục stepgate; `~/.local/bin` phải có trong `PATH`.
+- `wf install` hiện thay đổi rồi mới hỏi ghi. Nó thêm hook vào `.claude/settings.local.json` và skill vào `.claude/skills/wf/` của project. Không đụng `~/.claude`.
+- Sau khi cài: mở phiên `claude` mới trong project.
+
+## Dùng hằng ngày
+
+1. Giao việc như thường. Việc từ 3 bước, agent tự tạo run. Muốn chắc chắn: thêm "dùng wf".
+2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
+3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại.
+
+Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
+
+## Chốt
+
+Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên trang.
+- Agent hỏi: chọn một phương án, hoặc viết câu trả lời khác.
+- Cổng duyệt: agent không bắt đầu được bước đó khi bạn chưa duyệt. Bước có tên chứa prod, release, migrate, xoá... luôn là cổng.
+- Từ chối thì ghi lý do vào **Dặn thêm**: agent phải sửa rồi xin lại.
+- Không có hạn giờ, không tự duyệt.
+
+## Guard: chặn lệnh Bash
+
+Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:
+
+```json
+{"guard": ["deploy.*prod", "npm publish"]}
+```
+
+- Lệnh khớp regex chỉ chạy được khi một bước cổng duyệt đang chạy.
+- Server tắt hoặc file hỏng: lệnh bị chặn, không lọt.
+- Tắt guard: xoá `guard` trong file, chạy lại `wf install`.
+- Chuyển thư mục stepgate: chạy lại `wf install`. Nếu không, project có guard bị chặn mọi lệnh Bash.
+
+## Codex, pi, agent khác
+
+- Dán kết quả `wf guide` vào prompt, hoặc bảo agent chạy `wf guide`.
+- Giao một bước: dòng đầu prompt là `Chạy wf brief r7k2/s3.1, báo bằng --as "codex"`.
+- Codex trong sandbox cần `-c sandbox_workspace_write.network_access=true` (mở toàn bộ mạng).
+- Hook và guard chỉ có trên Claude Code (>= 2.1.295). Agent khác chỉ bị ràng buộc khi gọi `wf`.
+
+## Gỡ
+
+`wf uninstall --project ~/code/shop`, `wf stop`, rồi xoá `~/.local/bin/wf` và `~/.stepgate`.
+
+## Giới hạn
+
+Đây là cổng quy trình, không phải lớp bảo mật. Nó chặn agent làm tắt, không chặn agent cố phá: chương trình local nào cũng có thể giả câu trả lời hoặc sửa file, và guard chỉ so chữ trong lệnh.

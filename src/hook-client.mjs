@@ -1,0 +1,145 @@
+// Runs on every Claude Code hook event: trims the payload, asks the server, prints its reply.
+// Always exits 0. Mode "event" fails open (no output; SessionStart: the fixed rules), mode "guard" fails closed (prints a deny).
+import { readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_PORT, ENV, HEADER, HOOK_DEADLINE_MS, HOST, WF_ONLY_RE, WfError } from './contract.mjs';
+
+const INPUT_KEYS = ['description', 'subagent_type', 'command', 'file_path', 'pattern', 'url', 'query', 'task_id'];
+const INPUT_MAX = 300;
+
+function trimPayload(p) {
+  const input = p.tool_input ?? {};
+  const response = p.tool_response ?? {};
+  const pick = (key) => p[key] ?? null;
+  return {
+    session_id: pick('session_id'),
+    cwd: pick('cwd'),
+    hook_event_name: pick('hook_event_name'),
+    source: pick('source'),
+    tool_name: pick('tool_name'),
+    tool_use_id: pick('tool_use_id'),
+    agent_id: pick('agent_id'),
+    agent_type: pick('agent_type'),
+    stop_hook_active: pick('stop_hook_active'),
+    background_tasks: pick('background_tasks'),
+    tool_input: Object.fromEntries(INPUT_KEYS.map((k) => [k, typeof input[k] === 'string' ? input[k].slice(0, INPUT_MAX) : null])),
+    tool_response: { status: response.status ?? null, agentId: response.agentId ?? null },
+  };
+}
+
+/** The `guard` list of <dir>/.stepgate.json as [{source, re}]; [] when there is none. Throws E_GUARD_CONFIG. */
+export function readGuard(dir) {
+  const bad = (what) => new WfError('E_GUARD_CONFIG', { what });
+  let text;
+  try {
+    text = readFileSync(join(dir, '.stepgate.json'), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw bad(`không đọc được (${err.code})`);
+  }
+  let config;
+  try { config = JSON.parse(text); } catch { throw bad('sai JSON'); }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) throw bad('cần {"guard": [...]}');
+  if (config.guard === undefined) return [];
+  if (!Array.isArray(config.guard) || !config.guard.every((s) => typeof s === 'string' && s)) {
+    throw bad('guard cần danh sách regex');
+  }
+  return config.guard.map((source) => {
+    try { return { source, re: new RegExp(source, 'i') }; } catch { throw bad(`regex sai: ${source}`); }
+  });
+}
+
+async function readJson(stream, signal) {
+  signal.addEventListener('abort', () => stream.destroy?.(), { once: true });
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+/** POST /api/hook. Resolves to the reply (object or null); anything unexpected rejects. */
+async function askServer(body, env, signal) {
+  const { request } = await import('node:http'); // loaded late: most calls never need it
+  const data = JSON.stringify(body);
+  const text = await new Promise((resolve, reject) => {
+    const req = request({
+      host: HOST,
+      port: Number(env[ENV.port] || DEFAULT_PORT),
+      path: '/api/hook',
+      method: 'POST',
+      agent: false,
+      signal,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), [HEADER]: '1' },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => (res.statusCode === 200 ? resolve(Buffer.concat(chunks).toString('utf8')) : reject(new Error(`HTTP ${res.statusCode}`))));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+  const { ok, reply } = JSON.parse(text);
+  if (ok !== true || typeof reply !== 'object') throw new Error('bad reply');
+  return reply;
+}
+
+async function onEvent({ stdin, env, signal }) {
+  const p = await readJson(stdin, signal);
+  if (p.hook_event_name === 'PreToolUse' && !p.agent_id && p.tool_name !== 'Agent') return null;
+  try {
+    return await askServer({ mode: 'event', payload: trimPayload(p), pattern: null }, env, signal);
+  } catch (err) {
+    if (p.hook_event_name !== 'SessionStart') throw err;
+    return (await import('./hook-server.mjs')).offlineStart(); // loaded late: only this case needs it
+  }
+}
+
+async function onGuard({ stdin, env, signal }) {
+  let p = null;
+  try { p = await readJson(stdin, signal); } catch { /* handled below */ }
+  const command = p?.tool_input?.command;
+  if (typeof command === 'string' && WF_ONLY_RE.test(command)) return null;
+  const dir = env[ENV.project] || p?.cwd;
+  const guards = dir ? readGuard(dir) : null;
+  if (guards?.length === 0) return null;
+  if (!guards || typeof command !== 'string') throw new WfError('E_JSON', { what: 'payload của hook' });
+  const hit = guards.find(({ re }) => re.test(command)); // the full command, before any trimming
+  if (!hit) return null;
+  try {
+    return await askServer({ mode: 'guard', payload: trimPayload(p), pattern: hit.source }, env, signal);
+  } catch {
+    throw new WfError('E_GUARD_DOWN', { pattern: hit.source });
+  }
+}
+
+const deny = (reason) => ({
+  hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+});
+
+export async function runHook({ mode, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), HOOK_DEADLINE_MS);
+  const signal = deadline.signal;
+  let reply = null;
+  try {
+    reply = mode === 'guard' ? await onGuard({ stdin, env, signal }) : await onEvent({ stdin, env, signal });
+  } catch (err) {
+    if (mode === 'guard') reply = deny((err instanceof WfError ? err : new WfError('E_GUARD_DOWN', { pattern: '?' })).message);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (reply !== null) {
+    await new Promise((resolve) => {
+      stdout.once?.('error', resolve);
+      try { stdout.write(JSON.stringify(reply), () => resolve()); } catch { resolve(); }
+    });
+  }
+  return 0;
+}
+
+function isMain() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+if (isMain()) process.exit(await runHook({ mode: process.argv[2] }));

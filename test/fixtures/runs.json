@@ -1,0 +1,77 @@
+{
+  "now": "2026-12-26T09:00:00.000Z",
+  "runs": [
+    {
+      "id": "r7k2",
+      "goal": "Thêm đăng nhập bằng Google",
+      "kind": "feature",
+      "status": "active",
+      "cwd": "/Users/me/code/shop",
+      "session": "5b1f0c1e-7a52-4a0e-9d1b-0f7c2f1a7k21",
+      "rev": 1,
+      "seq": 40,
+      "createdAt": "2026-12-26T08:18:00.000Z",
+      "updatedAt": "2026-12-26T08:59:48.000Z",
+      "progress": {
+        "done": 2,
+        "total": 7
+      },
+      "open": 1,
+      "running": 2
+    },
+    {
+      "id": "r3m9",
+      "goal": "Tìm cách giảm thời gian tìm kiếm xuống dưới 200 ms",
+      "kind": "r&d",
+      "status": "active",
+      "cwd": "/Users/me/code/search",
+      "session": "91c0d7aa-3a1c-4b43-8a55-6d1b7f0e3m91",
+      "rev": 2,
+      "seq": 71,
+      "createdAt": "2026-12-26T06:00:00.000Z",
+      "updatedAt": "2026-12-26T08:53:00.000Z",
+      "progress": {
+        "done": 1,
+        "total": 5
+      },
+      "open": 0,
+      "running": 1
+    },
+    {
+      "id": "r5p1",
+      "goal": "Sửa lỗi tính sai phí giao hàng",
+      "kind": "bug",
+      "status": "active",
+      "cwd": "/Users/me/code/shop",
+      "session": "0d4be1f2-66c1-4f0a-b7a3-2c9e8d5a5p11",
+      "rev": 1,
+      "seq": 16,
+      "createdAt": "2026-12-26T07:25:00.000Z",
+      "updatedAt": "2026-12-26T08:49:00.000Z",
+      "progress": {
+        "done": 3,
+        "total": 5
+      },
+      "open": 1,
+      "running": 0
+    },
+    {
+      "id": "r1x8",
+      "goal": "Viết hướng dẫn cài đặt cho người mới",
+      "kind": "docs",
+      "status": "done",
+      "cwd": "/Users/me/code/cli",
+      "session": null,
+      "rev": 1,
+      "seq": 9,
+      "createdAt": "2026-12-25T08:00:00.000Z",
+      "updatedAt": "2026-12-25T09:20:00.000Z",
+      "progress": {
+        "done": 4,
+        "total": 4
+      },
+      "open": 0,
+      "running": 0
+    }
+  ]
+}

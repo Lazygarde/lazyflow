@@ -1,0 +1,341 @@
+{
+  "id": "r3m9",
+  "goal": "Tìm cách giảm thời gian tìm kiếm xuống dưới 200 ms",
+  "kind": "r&d",
+  "cwd": "/Users/me/code/search",
+  "session": "91c0d7aa-3a1c-4b43-8a55-6d1b7f0e3m91",
+  "rev": 2,
+  "seq": 71,
+  "status": "active",
+  "steps": [
+    {
+      "id": "do",
+      "title": "Đo tốc độ hiện tại",
+      "deps": [],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "p95 là 840 ms, chậm nhất ở sắp xếp",
+      "evidence": "node bench.mjs: p95 840 ms",
+      "reason": null,
+      "startedAt": "2026-12-26T06:02:00.000Z",
+      "endedAt": "2026-12-26T06:20:00.000Z",
+      "updatedAt": "2026-12-26T06:20:00.000Z",
+      "layer": 0,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "cache",
+      "title": "Thử nhớ đệm kết quả",
+      "deps": [
+        "do"
+      ],
+      "gate": false,
+      "status": "running",
+      "try": 2,
+      "actor": "main",
+      "note": "Thử khoá đệm theo từ gốc",
+      "evidence": null,
+      "reason": null,
+      "startedAt": "2026-12-26T08:35:00.000Z",
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:48:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": "2026-12-26T08:53:00.000Z"
+    },
+    {
+      "id": "index",
+      "title": "Thử chỉ mục trigram",
+      "deps": [
+        "do"
+      ],
+      "gate": false,
+      "status": "failed",
+      "try": 1,
+      "actor": "Chỉ mục",
+      "note": null,
+      "evidence": null,
+      "reason": "Chỉ mục nặng 9 GB, quá mức 2 GB cho phép",
+      "startedAt": "2026-12-26T06:30:00.000Z",
+      "endedAt": "2026-12-26T07:50:00.000Z",
+      "updatedAt": "2026-12-26T07:50:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "so",
+      "title": "So sánh và chọn cách",
+      "deps": [
+        "cache",
+        "index"
+      ],
+      "gate": false,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:30:00.000Z",
+      "layer": 2,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "bao",
+      "title": "Viết báo cáo",
+      "deps": [
+        "so"
+      ],
+      "gate": false,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T06:00:00.000Z",
+      "layer": 3,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    }
+  ],
+  "decisions": [
+    {
+      "id": "r3m9-d1",
+      "step": "cache",
+      "try": 1,
+      "kind": "ask",
+      "q": "Kết quả cũ tối đa bao lâu thì chấp nhận được?",
+      "why": "Nhớ càng lâu càng nhanh nhưng dễ cũ",
+      "options": [
+        {
+          "label": "1 phút",
+          "effect": "Gần như luôn mới, nhanh ít hơn"
+        },
+        {
+          "label": "10 phút",
+          "effect": "Nhanh hơn, giá có thể cũ 10 phút"
+        }
+      ],
+      "rec": 0,
+      "answer": {
+        "option": null,
+        "note": "Tối đa 5 phút, riêng giá thì luôn lấy mới"
+      },
+      "status": "answered",
+      "askedAt": "2026-12-26T06:40:00.000Z",
+      "answeredAt": "2026-12-26T06:49:00.000Z"
+    }
+  ],
+  "agents": [
+    {
+      "id": "a1",
+      "step": "cache",
+      "try": 1,
+      "name": "Nhớ đệm Redis",
+      "kind": "general-purpose",
+      "status": "done",
+      "doing": "Bash node bench.mjs",
+      "toolUseId": "toolu_0121",
+      "agentId": "a4d2c8f1e0b321",
+      "startedAt": "2026-12-26T06:32:00.000Z",
+      "updatedAt": "2026-12-26T07:58:00.000Z",
+      "endedAt": "2026-12-26T07:58:00.000Z"
+    },
+    {
+      "id": "a2",
+      "step": "index",
+      "try": 1,
+      "name": "Chỉ mục",
+      "kind": "general-purpose",
+      "status": "failed",
+      "doing": "Bash psql -f trigram.sql",
+      "toolUseId": "toolu_0122",
+      "agentId": "a4d2c8f1e0b322",
+      "startedAt": "2026-12-26T06:31:00.000Z",
+      "updatedAt": "2026-12-26T07:50:00.000Z",
+      "endedAt": "2026-12-26T07:50:00.000Z"
+    },
+    {
+      "id": "a3",
+      "step": "cache",
+      "try": 2,
+      "name": "Khoá theo từ gốc",
+      "kind": "general-purpose",
+      "status": "running",
+      "doing": "Bash node bench.mjs --warm",
+      "toolUseId": "toolu_0123",
+      "agentId": "a4d2c8f1e0b323",
+      "startedAt": "2026-12-26T08:36:00.000Z",
+      "updatedAt": "2026-12-26T08:53:00.000Z",
+      "endedAt": null
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-12-26T06:00:00.000Z",
+      "type": "new",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": "Tìm cách giảm thời gian tìm kiếm xuống dưới 200 ms",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-26T06:02:00.000Z",
+      "type": "start",
+      "step": "do",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-26T06:20:00.000Z",
+      "type": "done",
+      "step": "do",
+      "try": 1,
+      "actor": "main",
+      "text": "p95 là 840 ms, chậm nhất ở sắp xếp",
+      "evidence": "node bench.mjs: p95 840 ms",
+      "decision": null
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-26T06:30:00.000Z",
+      "type": "start",
+      "step": "cache",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-26T06:30:00.000Z",
+      "type": "start",
+      "step": "index",
+      "try": 1,
+      "actor": "Chỉ mục",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-26T06:40:00.000Z",
+      "type": "ask",
+      "step": "cache",
+      "try": 1,
+      "actor": "main",
+      "text": "Kết quả cũ tối đa bao lâu thì chấp nhận được?",
+      "evidence": null,
+      "decision": "r3m9-d1"
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-26T06:49:00.000Z",
+      "type": "answer",
+      "step": "cache",
+      "try": 1,
+      "actor": "owner",
+      "text": "Tối đa 5 phút, riêng giá thì luôn lấy mới",
+      "evidence": null,
+      "decision": "r3m9-d1"
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-26T07:50:00.000Z",
+      "type": "fail",
+      "step": "index",
+      "try": 1,
+      "actor": "Chỉ mục",
+      "text": "Chỉ mục nặng 9 GB, quá mức 2 GB cho phép",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-26T07:58:00.000Z",
+      "type": "fail",
+      "step": "cache",
+      "try": 1,
+      "actor": "main",
+      "text": "Chỉ trúng đệm 18%, p95 vẫn 610 ms",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-26T08:30:00.000Z",
+      "type": "plan",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": "rev 2",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 11,
+      "at": "2026-12-26T08:34:00.000Z",
+      "type": "retry",
+      "step": "cache",
+      "try": 2,
+      "actor": "main",
+      "text": "Gộp từ khoá gần giống để trúng đệm nhiều hơn",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 12,
+      "at": "2026-12-26T08:35:00.000Z",
+      "type": "start",
+      "step": "cache",
+      "try": 2,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 13,
+      "at": "2026-12-26T08:48:00.000Z",
+      "type": "note",
+      "step": "cache",
+      "try": 2,
+      "actor": "main",
+      "text": "Thử khoá đệm theo từ gốc",
+      "evidence": null,
+      "decision": null
+    }
+  ],
+  "createdAt": "2026-12-26T06:00:00.000Z",
+  "updatedAt": "2026-12-26T08:53:00.000Z",
+  "now": "2026-12-26T09:00:00.000Z",
+  "progress": {
+    "done": 1,
+    "total": 5
+  },
+  "open": 0
+}

@@ -1,0 +1,10 @@
+{
+  "name": "stepgate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An AI agent writes its own workflow; code makes it follow the workflow; the owner watches and decides.",
+  "type": "module",
+  "bin": { "wf": "bin/wf.mjs" },
+  "scripts": { "test": "node --test", "e2e": "node test/e2e.mjs run" },
+  "engines": { "node": ">=24" }
+}

@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as c from '../src/contract.mjs';
+import * as w from '../web/app.js';
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const load = (name) => JSON.parse(read(`fixtures/${name}.json`));
+const [parallel, loop, gate, done, { runs }] = ['run-parallel', 'run-loop', 'run-gate', 'run-done', 'runs'].map(load);
+const step = (run, id) => run.steps.find((s) => s.id === id);
+const at = (run) => Date.parse(run.now);
+
+test('default run: open decision, else active, else newest', () => {
+  assert.equal(w.pickRun(runs), 'r7k2');
+  assert.equal(w.pickRun(runs.filter((r) => r.id !== 'r7k2')), 'r5p1');
+  assert.equal(w.pickRun([runs[3], runs[1]]), 'r3m9');
+  assert.equal(w.pickRun([runs[3]]), 'r1x8');
+  assert.equal(w.pickRun([]), null);
+});
+
+test('labels: waiting wins over ready, ready over the status', () => {
+  assert.equal(w.stepLabel(step(parallel, 's3')), c.LABELS.waiting);
+  assert.equal(w.stepLabel(step(parallel, 's2')), c.LABELS.step.running);
+  assert.equal(w.stepLabel({ status: 'pending', ready: true, waiting: false }), c.LABELS.ready);
+  assert.equal(w.stepState(step(gate, 's4')), 'waiting');
+});
+
+test('silence: only a running step that is not waiting, in an active run', () => {
+  assert.equal(w.silentMinutes(loop, step(loop, 'cache'), at(loop)), 7);
+  assert.equal(w.silentMinutes({ ...loop, status: 'cancelled' }, step(loop, 'cache'), at(loop)), null);
+  assert.equal(w.silentMinutes(parallel, step(parallel, 's2'), at(parallel)), null);
+  assert.equal(w.silentMinutes(parallel, step(parallel, 's3'), at(parallel) + 9e6), null);
+  const signal = Date.parse(step(parallel, 's2').signalAt);
+  assert.equal(w.silentMinutes(parallel, step(parallel, 's2'), signal + c.SILENT_MS - 1), null);
+  assert.equal(w.silentMinutes(parallel, step(parallel, 's2'), signal + c.SILENT_MS), 5);
+});
+
+test('columns by layer and running cards of the current try', () => {
+  assert.deepEqual(w.columns(parallel.steps).map((col) => col.map((s) => s.id)), [['s1'], ['s2', 's3', 's4'], ['s5'], ['s6'], ['s7']]);
+  assert.deepEqual(w.liveCards(parallel, step(parallel, 's2')).map((a) => a.id), ['a1', 'a2']);
+  assert.deepEqual(w.liveCards(loop, step(loop, 'cache')).map((a) => a.id), ['a3']);
+  assert.deepEqual(w.liveCards(loop, step(loop, 'index')), []);
+});
+
+test('column width follows its loudest step', () => {
+  const col = (...states) => w.columnClass(states.map((s) => ({ status: s, ready: s === 'ready', waiting: s === 'waiting' })));
+  assert.deepEqual([col('done', 'skipped', 'pending'), col('done', 'ready'), col('ready', 'running'), col('waiting'), col('failed')],
+    ['col', 'col next', 'col wide', 'col wide', 'col wide']);
+});
+
+test('a column is hidden when more than half of it is outside', () => {
+  const cols = [0, 100, 200, 300].map((left) => ({ left, right: left + 80 }));
+  const hidden = (left, right) => Object.values(w.hiddenColumns({ left, right }, cols));
+  assert.deepEqual(hidden(0, 380), [0, 0]);
+  assert.deepEqual(hidden(40, 340), [0, 0]); // exactly half
+  assert.deepEqual(hidden(41, 339), [1, 1]);
+  assert.deepEqual(hidden(0, 200), [0, 2]);
+  assert.deepEqual(hidden(290, 380), [3, 0]);
+});
+
+test('a page without a run: a lost server never reads as "no run"', () => {
+  const text = (state) => w.emptyText({ runs: [], run: null, sel: null, lost: false, error: null, ...state });
+  assert.equal(text({}), 'Chưa có run nào');
+  assert.equal(text({ runs: null }), 'Đang tải');
+  for (const state of [{}, { runs: null }, { sel: 'r7k2' }, { error: 'x' }]) assert.equal(text({ ...state, lost: true }), 'Mất kết nối');
+  assert.equal(text({ error: 'x' }), null);
+  assert.equal(text({ run: done, lost: true }), null);
+});
+
+test('times', () => {
+  const m = 60000;
+  assert.deepEqual([-5, 59999, m, 60 * m, 125 * m, 1440 * m, 1505 * m].map(w.duration),
+    ['<1 phút', '<1 phút', '1 phút', '1 giờ', '2 giờ 5 phút', '1 ngày', '1 ngày 1 giờ']);
+  assert.match(w.clock(loop.now, loop.now), /^\d\d:\d\d$/);
+  assert.match(w.clock('2026-12-20T09:00:00.000Z', loop.now), /^20\/12 \d\d:\d\d$/);
+});
+
+test('open decisions are oldest first', () => {
+  const d = (n, askedAt) => ({ id: `r7k2-d${n}`, status: 'open', askedAt });
+  const run = { decisions: [d(10, '2026-01-01T00:00:01.000Z'), d(9, '2026-01-01T00:00:01.000Z'), d(11, '2026-01-01T00:00:00.000Z'), { ...d(1, '2025-01-01T00:00:00.000Z'), status: 'void' }] };
+  assert.deepEqual(w.openDecisions(run).map((x) => x.id), ['r7k2-d11', 'r7k2-d9', 'r7k2-d10']);
+});
+
+test('history: tries newest first, a rejection reads as a rejection, every event type has a label', () => {
+  assert.deepEqual(w.history(loop, 'cache').map((t) => [t.try, t.items.length]), [[2, 3], [1, 4]]);
+  const answer = w.history(gate, 's4')[0].items.find((ev) => ev.type === 'answer');
+  assert.equal(answer.text, 'Không. Dặn: Thêm cách quay lại bản cũ đã');
+  assert.equal(w.answerText(loop.decisions[0]), 'Tối đa 5 phút, riêng giá thì luôn lấy mới');
+  assert.equal(w.answerText(gate.decisions[1]), null);
+  assert.deepEqual(w.history(done, 'gone'), []);
+  const runOnly = ['new', 'plan', 'finish', 'cancel'];
+  for (const type of c.EVENT_TYPES) if (!runOnly.includes(type)) assert.ok(w.EVENT_LABELS[type], type);
+});
+
+test('evidence: only http and https become links, no text is lost', () => {
+  const hrefs = (text) => {
+    const parts = w.linkParts(text);
+    assert.equal(parts.map((p) => p.text).join(''), text);
+    return parts.filter((p) => p.href).map((p) => p.href);
+  };
+  assert.deepEqual(hrefs('https://github.com/me/cli/issues/31'), ['https://github.com/me/cli/issues/31']);
+  assert.deepEqual(hrefs('PR (https://a.vn/x), log http://b.vn/y.'), ['https://a.vn/x', 'http://b.vn/y']);
+  for (const text of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'docs/login.md:12', 'https://', '<script>']) assert.deepEqual(hrefs(text), [], text);
+});
+
+test('answer body follows the contract', () => {
+  assert.deepEqual(w.answerBody(0, '  '), { option: 0, note: null });
+  assert.deepEqual(w.answerBody(1, ' một\r\nhai '), { option: 1, note: 'một hai' });
+  assert.deepEqual(w.answerBody(null, 'khác'), { option: null, note: 'khác' });
+  assert.throws(() => w.answerBody(null, ' \n'), { code: 'E_EMPTY' });
+  assert.throws(() => w.answerBody(0, 'x'.repeat(c.LIMITS.ownerNote + 1)), { code: 'E_LONG' });
+  assert.equal(w.noteLength('👨‍👩‍👧 ế\n'), 3);
+});
+
+test('a timeout is a lost request, not a server error', () => {
+  assert.equal(w.isServerError(new DOMException('The operation timed out', 'TimeoutError')), false);
+  assert.equal(w.isServerError(new TypeError('Failed to fetch')), false);
+  assert.equal(w.isServerError(new c.WfError('E_INTERNAL', { log: 'x' })), true);
+});
+
+test('tab title and cancel reason', () => {
+  assert.equal(w.pageTitle(runs, parallel), '(2) Cần bạn chốt');
+  assert.equal(w.pageTitle([runs[3]], done), `${done.goal} · ${c.APP}`);
+  assert.equal(w.pageTitle([], null), c.APP);
+  assert.equal(w.cancelText(done), null);
+  assert.equal(w.cancelText({ status: 'cancelled', events: [{ type: 'cancel', text: 'Đổi ý' }] }), 'Đổi ý');
+});
+
+test('a connector that skips a layer goes through a gap, not behind a step', () => {
+  const box = (id, x, y) => ({ id, x, y, w: 100, h: 40 });
+  const cols = [[box('a', 0, 0)], [box('b', 140, 0), box('c', 140, 60)], [box('d', 280, 60)]];
+  assert.equal(w.edgePath(cols, 'a', 'b'), 'M100 20 C120 20 120 20 140 20');
+  const y = Number(w.edgePath(cols, 'a', 'd').match(/ (\S+) H240/)[1]);
+  assert.ok(cols[1].every((b) => y < b.y || y > b.y + b.h), `y ${y}`);
+});
+
+test('page keeps the CSP and textContent rules', () => {
+  const html = read('../web/index.html');
+  assert.doesNotMatch(html, /\sstyle=|<style|\son\w+=|<script(?![^>]*\ssrc=)/i);
+  assert.doesNotMatch(read('../web/app.js'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|cssText/);
+  assert.doesNotMatch(read('../web/style.css'), /@import|url\(|text-overflow|line-clamp/);
+});

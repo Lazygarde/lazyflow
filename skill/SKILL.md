@@ -1,0 +1,83 @@
+---
+name: wf
+description: "Việc từ 3 bước: tự viết workflow, chủ theo dõi và chốt"
+---
+<!-- stepgate -->
+# wf: viết workflow, làm đúng, chủ chốt
+
+Việc 1-2 bước: làm luôn, không tạo run. Từ 3 bước, có việc song song, hoặc đụng prod: dùng wf.
+Quên cú pháp: `wf --help`. Mất dấu: `wf status`.
+
+## 1. Chọn bước theo loại việc
+- Bug, tính năng: Đọc vấn đề > Sửa/Phát triển > Deploy dev > Test > Commit > Push > Deploy prod
+- R&D: Đọc vấn đề > Brainstorm > Tìm công cụ > Triển khai > Thử > So sánh > Chốt
+
+Đây là ví dụ, không chép. Bỏ bước không cần, thêm bước việc này cần, đặt tên theo việc thật.
+- Tên bước = động từ + đối tượng: `Sửa hàm gộp giỏ`, không phải `Xử lý`.
+- Một bước = một kết quả kiểm được, có bằng chứng: file:dòng, lệnh + kết quả, link.
+- Hai bước không cần kết quả của nhau: cùng `deps`, chạy song song.
+- `gate: true` khi đụng prod, dữ liệu thật hoặc người khác: deploy, migrate, xoá, gửi mail, publish.
+
+## 2. Tạo run
+Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không heredoc: guard có thể chặn.
+```json
+{"goal": "Sửa lỗi giỏ hàng mất món khi đăng nhập", "kind": "bug", "steps": [
+  {"id": "s1", "title": "Tìm chỗ làm mất món"},
+  {"id": "s2", "title": "Sửa hàm gộp giỏ", "deps": ["s1"]},
+  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"]},
+  {"id": "s4", "title": "Chạy toàn bộ test", "deps": ["s2", "s3"]},
+  {"id": "s5", "title": "Deploy prod", "deps": ["s4"], "gate": true}]}
+```
+`wf new -f <file>` trả id run và bước làm được. Gửi chủ link `xem:`.
+
+## 3. Làm từng bước
+1. `wf start r7k2/s1` trước lệnh đầu, file đầu của bước đó. Chủ theo dõi trực tiếp: làm trước báo sau là sai.
+2. `wf note r7k2/s1.1 "..."` khi có tiến triển.
+3. `wf done r7k2/s1.1 --note "kết quả" --evidence "bằng chứng"` ngay khi xong, bằng lệnh riêng sau khi đọc kết quả thật.
+   Không gộp start và done của một bước vào một lệnh: bằng chứng viết trước khi chạy là bịa.
+4. Hỏng: `wf fail <ref> --reason "..."`, rồi `wf retry` với cách khác, `wf skip` hoặc `wf ask`.
+5. Bước cổng: `wf start r7k2/s5 --note "a1b2c3: test 42/42, dev chạy tốt"`. Chủ duyệt theo dòng này: ghi bản nào, đã kiểm gì.
+   Được duyệt: chạy lại `wf start` thành lệnh riêng, rồi mới deploy. Guard chặn lệnh gộp `wf start ... && deploy`.
+6. Hết bước: `wf finish r7k2`.
+
+Phiên mới (hoặc sau /clear) làm tiếp run cũ: `wf take r7k2`. Prompt có `wf brief`: bạn là worker, chỉ làm brief đó, không `wf new`, không `wf take`.
+
+**Workflow luôn khớp thực tế.** Bước xong chỉ đúng khi đầu vào của nó còn đúng. Có điều mới (chủ nhắn, kết quả mới, môi trường đổi): đối chiếu workflow trước, làm sau.
+- Kết quả cũ hết đúng: `wf retry <bước sớm nhất bị ảnh hưởng> --reason "điều đã đổi"`, các bước sau tự mở lại.
+- Phải làm khác đi (nguyên nhân khác, thiếu bước, thừa bước): `wf status r7k2` lấy rev, rồi `wf plan r7k2 --rev N -f <file>` với đủ danh sách bước. Bước đã chạy giữ nguyên.
+- Không ảnh hưởng bước nào: làm tiếp.
+
+## 4. Hỏi chủ
+Chỉ hỏi khi có lựa chọn thật mà chủ phải chịu kết quả. Tự tra được thì tự tra.
+- `q`: một câu hỏi, nêu đúng chỗ phải chọn, hết ở dấu `?`. Ví dụ và số tiền để trong `effect`.
+- `why`: số liệu hoặc hậu quả nếu chọn sai, không phải "README bảo hỏi".
+- `effect`: chủ được gì, mất gì. `rec`: số thứ tự của lựa chọn bạn khuyên.
+```json
+{"q": "Trùng món thì cộng số lượng hay giữ số lớn hơn?", "why": "12% khách có món trùng ở hai giỏ", "rec": 0,
+ "options": [{"label": "Cộng số lượng", "effect": "Không mất món, có thể dư"},
+  {"label": "Giữ số lớn hơn", "effect": "Không dư, có thể thiếu món vừa thêm"}]}
+```
+`wf ask <ref> -f <file>`, rồi `wf wait <decision>` bằng Bash `run_in_background`; trong lúc chờ làm bước khác.
+Lệnh thoát mã 3 (cổng, skip, retry): cũng `wf wait` chạy nền, được duyệt thì chạy lại đúng lệnh đó.
+Bị từ chối: đọc lời dặn, sửa, rồi xin lại với `--note` hoặc `--reason` nói đã đổi gì.
+Không bao giờ trả lời thay chủ, không tự bấm trang web, không gọi API trả lời.
+
+## 5. Subagent
+`wf start` bước trước, rồi chạy subagent nền (`run_in_background: true` nếu tool Agent có), nhiều con trong một lượt: trang hiện từng con đang làm gì.
+- description: `[r7k2/s2.1] Sửa gộp giỏ` (tên không trùng trong một bước)
+- dòng đầu prompt: `Chạy wf brief r7k2/s2.1, báo bằng --as "Sửa gộp giỏ"`
+
+`wf brief` đã có việc, kết quả bước trước và cách báo. Prompt chỉ thêm file được sửa và điều brief chưa có.
+Kiểm kết quả của subagent rồi bạn tự `wf done`: worker không đóng bước.
+Worker ở terminal khác (codex, pi, claude): cùng dòng đầu prompt, chạy sau khi bạn đã `wf start`.
+Codex trong sandbox: thêm `-c sandbox_workspace_write.network_access=true`.
+
+## 6. Cách viết
+Từ khoá đứng đầu. Không câu đệm. Số và tên thay cho tính từ.
+- `Đã tiến hành tối ưu truy vấn` > `Query đơn hàng: 1,8 s còn 90 ms`
+- `Test đều ổn` > `npm test: 42/42 đạt`. `note` không nhắc lại tên bước: ghi số, tên, điều mới biết.
+- `Đã chọn cách tốt nhất` > `Chọn Postgres: 12 ms, MySQL 31 ms, SQLite 40 ms`
+- Bằng chứng `docs/db.md` > `docs/db.md:3; npm run bench: Postgres 12 ms`
+- `Có nên cải thiện phần đăng nhập không?` > `Khoá tài khoản sau 5 lần sai mật khẩu?`
+
+Giới hạn ký tự: goal 80, kind 12, title 32, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60. Một dòng. Dài quá thì viết lại, không cắt.

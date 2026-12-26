@@ -1,0 +1,302 @@
+{
+  "id": "r5p1",
+  "goal": "Sửa lỗi tính sai phí giao hàng",
+  "kind": "bug",
+  "cwd": "/Users/me/code/shop",
+  "session": "0d4be1f2-66c1-4f0a-b7a3-2c9e8d5a5p11",
+  "rev": 1,
+  "seq": 16,
+  "status": "active",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "Tái hiện lỗi",
+      "deps": [],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Đơn trên 20 kg bị tính phí hai lần",
+      "evidence": "test/ship.test.ts:48",
+      "reason": null,
+      "startedAt": "2026-12-26T07:26:00.000Z",
+      "endedAt": "2026-12-26T07:40:00.000Z",
+      "updatedAt": "2026-12-26T07:40:00.000Z",
+      "layer": 0,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s2",
+      "title": "Sửa cách tính phí",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Chỉ cộng phụ phí một lần",
+      "evidence": "src/ship.ts:73",
+      "reason": null,
+      "startedAt": "2026-12-26T07:41:00.000Z",
+      "endedAt": "2026-12-26T08:05:00.000Z",
+      "updatedAt": "2026-12-26T08:05:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s3",
+      "title": "Chạy toàn bộ test",
+      "deps": [
+        "s2"
+      ],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "212 test qua, không lỗi",
+      "evidence": "npm test: 212 pass, 0 fail",
+      "reason": null,
+      "startedAt": "2026-12-26T08:06:00.000Z",
+      "endedAt": "2026-12-26T08:20:00.000Z",
+      "updatedAt": "2026-12-26T08:20:00.000Z",
+      "layer": 2,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s4",
+      "title": "Đưa bản sửa lên prod",
+      "deps": [
+        "s3"
+      ],
+      "gate": true,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T08:49:00.000Z",
+      "layer": 3,
+      "ready": false,
+      "waiting": true,
+      "signalAt": null
+    },
+    {
+      "id": "s5",
+      "title": "Theo dõi 30 phút",
+      "deps": [
+        "s4"
+      ],
+      "gate": false,
+      "status": "pending",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": null,
+      "startedAt": null,
+      "endedAt": null,
+      "updatedAt": "2026-12-26T07:25:00.000Z",
+      "layer": 4,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    }
+  ],
+  "decisions": [
+    {
+      "id": "r5p1-d1",
+      "step": "s4",
+      "try": 1,
+      "kind": "gate",
+      "q": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "why": "Test đã qua, sửa đúng một hàm",
+      "options": [
+        {
+          "label": "Duyệt",
+          "effect": "Agent được làm bước này"
+        },
+        {
+          "label": "Không",
+          "effect": "Agent phải sửa rồi xin lại"
+        }
+      ],
+      "rec": null,
+      "answer": {
+        "option": 1,
+        "note": "Thêm cách quay lại bản cũ đã"
+      },
+      "status": "answered",
+      "askedAt": "2026-12-26T08:21:00.000Z",
+      "answeredAt": "2026-12-26T08:30:00.000Z"
+    },
+    {
+      "id": "r5p1-d2",
+      "step": "s4",
+      "try": 1,
+      "kind": "gate",
+      "q": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "why": "Đã thêm lệnh quay lại bản cũ, thử xong mất 40 giây",
+      "options": [
+        {
+          "label": "Duyệt",
+          "effect": "Agent được làm bước này"
+        },
+        {
+          "label": "Không",
+          "effect": "Agent phải sửa rồi xin lại"
+        }
+      ],
+      "rec": null,
+      "answer": null,
+      "status": "open",
+      "askedAt": "2026-12-26T08:49:00.000Z",
+      "answeredAt": null
+    }
+  ],
+  "agents": [
+    {
+      "id": "a1",
+      "step": "s3",
+      "try": 1,
+      "name": "Chạy test",
+      "kind": "cli",
+      "status": "done",
+      "doing": "Chạy test giao hàng",
+      "toolUseId": null,
+      "agentId": null,
+      "startedAt": "2026-12-26T08:07:00.000Z",
+      "updatedAt": "2026-12-26T08:19:00.000Z",
+      "endedAt": "2026-12-26T08:19:00.000Z"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-12-26T07:25:00.000Z",
+      "type": "new",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": "Sửa lỗi tính sai phí giao hàng",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-26T07:26:00.000Z",
+      "type": "start",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-26T07:40:00.000Z",
+      "type": "done",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": "Đơn trên 20 kg bị tính phí hai lần",
+      "evidence": "test/ship.test.ts:48",
+      "decision": null
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-26T07:41:00.000Z",
+      "type": "start",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-26T08:05:00.000Z",
+      "type": "done",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": "Chỉ cộng phụ phí một lần",
+      "evidence": "src/ship.ts:73",
+      "decision": null
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-26T08:06:00.000Z",
+      "type": "start",
+      "step": "s3",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-26T08:20:00.000Z",
+      "type": "done",
+      "step": "s3",
+      "try": 1,
+      "actor": "main",
+      "text": "212 test qua, không lỗi",
+      "evidence": "npm test: 212 pass, 0 fail",
+      "decision": null
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-26T08:21:00.000Z",
+      "type": "gate",
+      "step": "s4",
+      "try": 1,
+      "actor": null,
+      "text": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "evidence": null,
+      "decision": "r5p1-d1"
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-26T08:30:00.000Z",
+      "type": "answer",
+      "step": "s4",
+      "try": 1,
+      "actor": "owner",
+      "text": "Thêm cách quay lại bản cũ đã",
+      "evidence": null,
+      "decision": "r5p1-d1"
+    },
+    {
+      "seq": 10,
+      "at": "2026-12-26T08:49:00.000Z",
+      "type": "gate",
+      "step": "s4",
+      "try": 1,
+      "actor": null,
+      "text": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "evidence": null,
+      "decision": "r5p1-d2"
+    }
+  ],
+  "createdAt": "2026-12-26T07:25:00.000Z",
+  "updatedAt": "2026-12-26T08:49:00.000Z",
+  "now": "2026-12-26T09:00:00.000Z",
+  "progress": {
+    "done": 3,
+    "total": 5
+  },
+  "open": 1
+}

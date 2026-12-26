@@ -1,0 +1,206 @@
+{
+  "id": "r1x8",
+  "goal": "Viết hướng dẫn cài đặt cho người mới",
+  "kind": "docs",
+  "cwd": "/Users/me/code/cli",
+  "session": null,
+  "rev": 1,
+  "seq": 9,
+  "status": "done",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "Thử cài trên máy sạch",
+      "deps": [],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Thiếu bước cài Node",
+      "evidence": "docs/try-log.md:8",
+      "reason": null,
+      "startedAt": "2026-12-25T08:02:00.000Z",
+      "endedAt": "2026-12-25T08:20:00.000Z",
+      "updatedAt": "2026-12-25T08:20:00.000Z",
+      "layer": 0,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s2",
+      "title": "Viết hướng dẫn",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Còn 4 bước, có lệnh chép được",
+      "evidence": "commit 4e1c9ab",
+      "reason": null,
+      "startedAt": "2026-12-25T08:21:00.000Z",
+      "endedAt": "2026-12-25T08:50:00.000Z",
+      "updatedAt": "2026-12-25T08:50:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s3",
+      "title": "Quay video minh hoạ",
+      "deps": [
+        "s1"
+      ],
+      "gate": false,
+      "status": "skipped",
+      "try": 1,
+      "actor": null,
+      "note": null,
+      "evidence": null,
+      "reason": "Chủ dặn chỉ cần chữ",
+      "startedAt": null,
+      "endedAt": "2026-12-25T08:51:00.000Z",
+      "updatedAt": "2026-12-25T08:51:00.000Z",
+      "layer": 1,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    },
+    {
+      "id": "s4",
+      "title": "Nhờ người mới làm thử",
+      "deps": [
+        "s2",
+        "s3"
+      ],
+      "gate": false,
+      "status": "done",
+      "try": 1,
+      "actor": "main",
+      "note": "Cài xong trong 6 phút, không phải hỏi",
+      "evidence": "https://github.com/me/cli/issues/31",
+      "reason": null,
+      "startedAt": "2026-12-25T08:52:00.000Z",
+      "endedAt": "2026-12-25T09:19:00.000Z",
+      "updatedAt": "2026-12-25T09:19:00.000Z",
+      "layer": 2,
+      "ready": false,
+      "waiting": false,
+      "signalAt": null
+    }
+  ],
+  "decisions": [],
+  "agents": [],
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-12-25T08:00:00.000Z",
+      "type": "new",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": "Viết hướng dẫn cài đặt cho người mới",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-25T08:02:00.000Z",
+      "type": "start",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-25T08:20:00.000Z",
+      "type": "done",
+      "step": "s1",
+      "try": 1,
+      "actor": "main",
+      "text": "Thiếu bước cài Node",
+      "evidence": "docs/try-log.md:8",
+      "decision": null
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-25T08:21:00.000Z",
+      "type": "start",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-25T08:50:00.000Z",
+      "type": "done",
+      "step": "s2",
+      "try": 1,
+      "actor": "main",
+      "text": "Còn 4 bước, có lệnh chép được",
+      "evidence": "commit 4e1c9ab",
+      "decision": null
+    },
+    {
+      "seq": 6,
+      "at": "2026-12-25T08:51:00.000Z",
+      "type": "skip",
+      "step": "s3",
+      "try": 1,
+      "actor": null,
+      "text": "Chủ dặn chỉ cần chữ",
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 7,
+      "at": "2026-12-25T08:52:00.000Z",
+      "type": "start",
+      "step": "s4",
+      "try": 1,
+      "actor": "main",
+      "text": null,
+      "evidence": null,
+      "decision": null
+    },
+    {
+      "seq": 8,
+      "at": "2026-12-25T09:19:00.000Z",
+      "type": "done",
+      "step": "s4",
+      "try": 1,
+      "actor": "main",
+      "text": "Cài xong trong 6 phút, không phải hỏi",
+      "evidence": "https://github.com/me/cli/issues/31",
+      "decision": null
+    },
+    {
+      "seq": 9,
+      "at": "2026-12-25T09:20:00.000Z",
+      "type": "finish",
+      "step": null,
+      "try": null,
+      "actor": null,
+      "text": null,
+      "evidence": null,
+      "decision": null
+    }
+  ],
+  "createdAt": "2026-12-25T08:00:00.000Z",
+  "updatedAt": "2026-12-25T09:20:00.000Z",
+  "now": "2026-12-26T09:00:00.000Z",
+  "progress": {
+    "done": 4,
+    "total": 4
+  },
+  "open": 0
+}
