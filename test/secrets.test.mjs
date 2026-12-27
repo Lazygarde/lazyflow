@@ -55,6 +55,12 @@ test('a value is hidden by its name, the name stays', () => {
 
 test('what an agent writes: values are hidden, sentences stay', () => {
   const prose = ['Lỗi token: hết hạn sau login', 'Sửa secret: đọc từ env', 'mật khẩu, password: phải dài hơn', 'max token: 4096', '24b26cc: test 42/42'];
+  prose.push('Fix login with password reset', 'Test login via password and OTP', 'login page password field empty', 'Bearer token expired after login', 'password: must be longer',
+    'token: expired', 'Rotate the API key in CI', 'Authorization: header is dropped', 'authorization: basic auth fails', 'cookie: lost after login', 'password = empty is accepted');
+  for (const [text, want] of [['login bob password hunter2', `login bob password ${HIDDEN}`], ['Authorization: Custom a1b2 c3', `Authorization: ${HIDDEN}`], ['authorization: basic hunter2', `authorization: basic ${HIDDEN}`]]) {
+    assert.equal(hideInArgs(text), want);
+    assert.equal(hideSecrets(text), want);
+  }
   const args = { ref: 'r7k2/s1.1', note: `đăng nhập bằng password: hunter2`, evidence: `TOKEN=abc npm test; ghp_${an(36)}`, steps: prose.map((title) => ({ title })), n: 3, none: null };
   assert.deepEqual(hideInArgs(args), { ...args, note: `đăng nhập bằng password: ${HIDDEN}`, evidence: `TOKEN=${HIDDEN} npm test; ${HIDDEN}` });
 });

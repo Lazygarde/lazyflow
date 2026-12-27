@@ -26,18 +26,19 @@ const FORMATS = [
   'eyJ[\\w-]{8,20000}(?:\\.[\\w-]{0,20000}){2,4}',
 ].join('|');
 
+// [what, instead, true when a sentence can look the same]
 const RULES = [
   [new RegExp(`(${PEM})(?:(?:(?!-----)[\\s\\S]){0,12000}-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|(?:(?:\\s|\\\\[nr]){1,8}[A-Za-z0-9+/=]{16,2000}){1,2000})`, 'g'), `$1 ${HIDDEN}`],
   // A number right after the colon is a port, not a password.
   [/(:\/\/[^\s:/@?#"'<>]{0,200}:)(?!\d{1,5}(?:[/?#]|$))(?:[^\s/"'<>]{1,400}|[^\s@"'<>]{1,400})@/gm, `$1${HIDDEN}@`],
   [/((?:hooks\.slack\.com\/services|discord(?:app)?\.com\/api\/webhooks)\/)[\w/-]{20,2000}/g, `$1${HIDDEN}`],
   // Any other scheme: the parts after it are not known, so the whole header goes.
-  [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}")(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])(?:\\.|[^"\\\r\n]){1,8000}/gi, `$1${HIDDEN}`],
-  [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}(?:'|\\{1,7}["'])?)(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])[^\r\n'\\]{1,8000}/gi, `$1${HIDDEN}`],
+  [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}")(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])(?:\\.|[^"\\\r\n]){1,8000}/gi, `$1${HIDDEN}`, true],
+  [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}(?:'|\\{1,7}["'])?)(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])[^\r\n'\\]{1,8000}/gi, `$1${HIDDEN}`, true],
   [/(cookie\\?["']?[ \t]{0,8}:[ \t]{0,8})\[(?!secret hidden)(?=[^\]]{0,200}=)[^\]]{1,8000}\]?/gi, `$1${HIDDEN}`],
   [/(cookie\\?["']?[ \t]{0,8}:[ \t]{0,8}\\?["']?)(?=[^\s=]{1,100}=)[^\r\n"']{1,50000}/gi, `$1${HIDDEN}`],
   [/(\bcurl\b[^\n]{0,500}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:)(?!\[secret hidden)[^\s"']{1,2000}/g, `$1${HIDDEN}`],
-  [/(\blogin\s{1,8}\S{1,100}\s{1,8}password\s{1,8})(?!\[secret hidden)\S{1,2000}/g, `$1${HIDDEN}`],
+  [/(\blogin\s{1,8}\S{1,100}\s{1,8}password\s{1,8})(?!\[secret hidden)\S{1,2000}/g, `$1${HIDDEN}`, true],
   [new RegExp(`(<[\\w:.-]{0,40}?${NAME}>)[^<\\n]{1,20000}(?=</)`, 'gi'), `$1${HIDDEN}`],
   [new RegExp(`${START}(?:${FORMATS})`, 'g'), HIDDEN],
   [/\b([Bb]earer|[Bb]asic)( {1,4})(?=[\w.~+/-]{0,200}[\dA-Z=])[\w.~+/-]{16,20000}={0,4}/g, `$1$2${HIDDEN}`],
@@ -65,12 +66,14 @@ function hideValue(all, name, between, value, escaped, at, text) {
 }
 
 /** In a sentence "token: expired" is prose; a value there is quoted, assigned with "=" or has a digit. */
-const hideInSentence = (...m) => (/:\s*$/.test(m[2]) && !/^["'`\\]|\d/.test(m[3]) ? m[0] : hideValue(...m));
+const hideInSentence = (...m) => (/:\s*(?:(?:bearer|basic|token|digest) +)?$/i.test(m[2]) && !/^["'`\\]|\d/.test(m[3]) ? m[0] : hideValue(...m));
 
 /** The same text with every known secret replaced. Hiding twice changes nothing more. `sentence`: written by a person or an agent, not by a program. */
 export function hideSecrets(text, { sentence = false } = {}) {
   let out = text;
-  for (const [re, to] of RULES) out = out.replace(re, to);
+  for (const [re, to, loose] of RULES) {
+    out = out.replace(re, sentence && loose ? (all, start) => (/\d/.test(all.slice(start.length)) ? start + HIDDEN : all) : to);
+  }
   return out.replace(PAIR_RE, sentence ? hideInSentence : hideValue)
     .replace(FLAG_RE, (...m) => (PROSE_RE.test(m[3]) ? m[0] : hideValue(...m)));
 }

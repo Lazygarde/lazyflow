@@ -28,7 +28,7 @@ put CFBundleIconFile string icon
 put CFBundlePackageType string APPL
 put CFBundleShortVersionString string "$(node -p "require('$root/package.json').version")"
 put CFBundleVersion string 1
-put CFBundleDevelopmentRegion string vi
+put CFBundleDevelopmentRegion string en
 put LSMinimumSystemVersion string 14.0
 put NSHighResolutionCapable bool YES
 put NSAppTransportSecurity json '{"NSAllowsLocalNetworking": true}'
