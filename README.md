@@ -43,6 +43,7 @@ Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên
 - Cổng duyệt: agent không bắt đầu được bước đó khi bạn chưa duyệt. Bước có tên chứa prod, release, migrate, xoá... luôn là cổng.
 - Từ chối thì phải ghi lý do vào **Dặn thêm**: agent sửa rồi xin lại.
 - Bước đã xong mà chưa ưng: bấm vào bước, **Mở lại bước này**, ghi lý do. Các bước sau chạy lại. Run đã đóng cũng mở lại được.
+- Agent nghỉ giữa chừng thì không tự dậy: bấm **Chép lời nhắn** ở run kẹt hoặc bước vừa mở lại, dán vào phiên của nó.
 - Không có hạn giờ, không tự duyệt.
 
 ## Bằng chứng

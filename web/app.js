@@ -163,6 +163,19 @@ export function cardSteps(run) {
   return now.length ? now : run.steps.filter((s) => s.ready);
 }
 
+/** A message the owner can paste into the session of the agent when a run is stuck or a step was sent back; else null. */
+export function nudgeText(run, at) {
+  if (run.status !== 'active') return null;
+  const back = run.steps.filter((s) => s.status === 'pending' && reopenReason(run, s) !== null).map((s) => `tôi mở lại "${s.title}" vì: ${reopenReason(run, s)}`);
+  const stuck = laneOf(run, at) !== 'stuck' ? [] : run.steps.flatMap((s) => {
+    const quiet = silentMinutes(run, s, at);
+    return s.status === 'failed' ? `"${s.title}" lỗi: ${s.reason}` : quiet !== null ? `"${s.title}" im ${duration(quiet * MIN)}` : [];
+  });
+  const why = [...back, ...stuck];
+  if (!why.length && idleMinutes(run, at) !== null) why.push(`không bước nào chạy, im ${duration(idleMinutes(run, at) * MIN)}`);
+  return why.length ? `Làm tiếp run ${run.id}: ${why.join('; ')}. Chạy wf status ${run.id} trước, phiên khác thì wf take ${run.id}.` : null;
+}
+
 export const FEED_KINDS = Object.freeze({ all: null, ask: ['ask', 'gate', 'stale', 'answer', 'reopen'], fail: ['fail', 'stale'] });
 /** Events of many runs in one list, newest first; `kind` is a key of FEED_KINDS. */
 export const mergedFeed = (runs, kind = 'all') => runs
@@ -365,7 +378,7 @@ const ICONS = Object.freeze({
   alert: 'M8 2.5l6 10.8H2zM8 6.6v3M8 11.4v.01', back: 'M3 6h6.5a3.5 3.5 0 0 1 0 7H6M3 6l3-3M3 6l3 3', note: 'M3 4.5h10M3 8h10M3 11.5h6',
   image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6v.01',
   home: 'M2.5 2.5h4.6v4.6H2.5zM8.9 2.5h4.6v4.6H8.9zM2.5 8.9h4.6v4.6H2.5zM8.9 8.9h4.6v4.6H8.9z',
-  flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
+  flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', copy: 'M5.5 5.5h8v8h-8zM3.5 10.5h-1v-8h8v1', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
 });
 export const EVENT_ICONS = Object.freeze({
   start: 'ready', note: 'note', done: 'done', fail: 'failed', skip: 'skipped', retry: 'back', reopen: 'back', reset: 'back', ask: 'waiting', gate: 'gate',
@@ -754,6 +767,32 @@ function start() {
         : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `Không có file, chỉ có lời agent: ${bare.join(', ')}`))));
   }
 
+  /** An idle agent does not wake up by itself: the owner pastes this into its session. */
+  async function copyText(key, text) {
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+    state.copied = { key, text, ok };
+    render();
+    if (!ok) { // no clipboard access: the older way needs the text selected on the page
+      app.querySelector(`[data-f="${CSS.escape(`text:${key}`)}"]`)?.select();
+      if (!document.execCommand('copy')) return;
+      state.copied.ok = true;
+      render();
+      focusOn(key);
+    }
+    setTimeout(() => { if (state.copied?.key === key && state.copied.ok) { state.copied = null; render(); } }, 4000);
+  }
+  function nudge(run, at) {
+    const text = nudgeText(run, at);
+    if (!text) return null;
+    const key = `nudge:${run.id}`;
+    const mine = state.copied?.key === key ? state.copied : null;
+    return h('div', { key: 'nudge', class: 'nudge' },
+      h('button', { class: 'second', 'data-f': key, title: text, on: { click: () => copyText(key, text) } }, icon(mine?.ok ? 'done' : 'copy'), mine?.ok ? 'Đã chép' : 'Chép lời nhắn'),
+      h('span', { key: 'hint', class: 'hint', role: 'status' }, mine ? (mine.ok ? 'Dán vào phiên của agent' : 'Trình duyệt không cho chép, hãy tự chép:') : 'Agent đã nghỉ thì không tự làm tiếp'),
+      mine?.ok === false && h('textarea', { key: 'text', readonly: true, rows: '3', 'data-f': `text:${key}`, init: { value: mine.text } }));
+  }
+
   async function loadDiff(href) {
     diffs.set(href, {});
     try {
@@ -866,7 +905,7 @@ function start() {
     const mine = draft(reopenKey(s));
     const again = reopenReason(run, s);
     if (again && s.status === 'pending' && run.status === 'active') {
-      return h('p', { key: 'reopened', class: 'hint' }, `Agent biết ở lượt kế. Phiên đã nghỉ thì nhắn nó: "làm tiếp run ${run.id}".`);
+      return nudge(run, now());
     }
     if (run.status === 'cancelled' || !['done', 'skipped'].includes(s.status)) return null;
     if (!mine.open) {
@@ -1049,6 +1088,7 @@ function start() {
         h('b', null, a.name), h('span', { class: 'age' }, duration(at - ms(a.startedAt))),
         h('span', { class: 'doing' }, a.doing ?? 'chưa báo đang làm gì')))),
       agents.length > CARD_AGENTS && h('p', { key: 'more', class: 'hint' }, `+${agents.length - CARD_AGENTS} agent`),
+      nudge(run, at),
       h('p', { class: 'foot' }, `${run.progress.done}/${run.progress.total} bước · ${duration(spent(run, at))}`,
         lane === 'done' && h('time', { key: 'end', datetime: finishedAt(run) }, clock(finishedAt(run), at))));
   }
@@ -1127,7 +1167,8 @@ function start() {
           h('b', { class: 'count' }, `${run.progress.done}/${run.progress.total} bước`)),
         bar(cols.flat().map(stepState)),
         flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
-        why && h('p', { key: 'why', class: 'text reason' }, why)),
+        why && h('p', { key: 'why', class: 'text reason' }, why),
+        !state.step && nudge(run, at)),
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
         h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
         h('div', { class: 'decisions' }, asked.map(({ d }) => decisionCard(run, d, at)))),

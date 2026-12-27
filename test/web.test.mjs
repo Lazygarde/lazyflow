@@ -273,6 +273,21 @@ test('overview: a card names the steps at work, else the next ones', () => {
   assert.deepEqual(w.cardSteps(next).map((s) => s.id), ['b']);
 });
 
+test('the message for an idle agent: only for a stuck run or a step sent back', () => {
+  assert.equal(w.nudgeText(parallel, at(parallel)), null);
+  assert.equal(w.nudgeText(done, at(done)), null);
+  const text = w.nudgeText(loop, at(loop));
+  const failed = loop.steps.find((s) => s.status === 'failed');
+  assert.ok(text.startsWith(`Làm tiếp run ${loop.id}: `) && text.includes(`"${failed.title}" lỗi: ${failed.reason}`) && text.includes('im 7 phút'), text);
+  assert.ok(text.includes(`wf status ${loop.id}`) && text.includes(`wf take ${loop.id}`) && !text.includes('\n'));
+  assert.equal(w.nudgeText({ ...loop, status: 'cancelled' }, at(loop)), null);
+  const [first] = done.steps;
+  const back = { ...done, status: 'active', steps: done.steps.map((s) => (s === first ? { ...s, status: 'pending' } : s)), events: [...done.events, { ...done.events.at(-1), type: 'reopen', step: first.id, text: 'thiếu ảnh' }] };
+  assert.ok(w.nudgeText(back, at(back)).includes(`tôi mở lại "${first.title}" vì: thiếu ảnh`));
+  const idle = { ...done, status: 'active', steps: done.steps.map((s, i) => (i === done.steps.length - 1 ? { ...s, status: 'pending' } : s)) };
+  assert.match(w.nudgeText(idle, Date.parse(idle.updatedAt) + 12 * 60000), /không bước nào chạy, im 12 phút/);
+});
+
 test('overview feed: all runs, newest first, keys unique, filtered by kind', () => {
   const rows = w.mergedFeed([parallel, loop, gate, done]);
   assert.equal(rows.length, [parallel, loop, gate, done].reduce((n, r) => n + r.events.length, 0));

@@ -129,6 +129,13 @@ main { padding: 26px 32px 56px; max-width: 1560px; }
 .title-bar .tabs button { padding: 2px 11px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--soft); }
 .title-bar .tabs [aria-pressed=true] { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
 
+/* `relative`: above the link that covers a card */
+.nudge { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.nudge .second { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; font-size: 13px; }
+.nudge .icon { width: 14px; height: 14px; }
+.nudge textarea { flex: 1 1 100%; background: var(--well); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; resize: vertical; }
+.run .nudge, .detail .nudge { margin-top: 12px; }
+
 /* run */
 .run { margin-bottom: 22px; }
 .run h1 { font-size: 25px; letter-spacing: -.012em; margin: 3px 0 10px; }
