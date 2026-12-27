@@ -10,7 +10,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - Ưu tiên số 1 của chủ: chữ cực ngắn, đủ ý, đúng keyword. Giới hạn chặn bằng code (`LIMITS`), vượt là lỗi, không tự cắt.
 - Luật cho agent phải là nguyên tắc chung, không vá theo từng tình huống.
 - Chỉ server ghi dữ liệu; mỗi run một file JSON ở `~/.stepgate/runs`.
-- `src/contract.mjs` là nguồn duy nhất cho hằng số, giới hạn, câu lỗi. Đổi hành vi thì sửa cả `docs/SPEC.md` (test chặn quá 250 dòng, đang 249).
+- `src/contract.mjs` là nguồn duy nhất cho hằng số, giới hạn, câu lỗi. Đổi hành vi thì sửa cả `docs/SPEC.md` (test chặn quá 250 dòng, đang đủ 250).
 - Run thuộc phiên tạo nó; phiên khác nhận bằng `wf take`. Worker không bao giờ take.
 - Hook không báo hết mọi việc: `TaskStop` không bắn `SubagentStop`, nên thẻ được đóng ở `PostToolUse` của `TaskStop`.
 - Duyệt chỉ có giá trị cho đúng code lúc xin (`src/gitstate.mjs`): code đổi thì câu hỏi hoặc lần duyệt tự hết hiệu lực (`E_STALE`). Không kiểm nữa khi bước đã chạy; thư mục ngoài git thì không kiểm.
@@ -18,6 +18,10 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Bước có `accept` chỉ đóng được khi có file thật.
 - Bằng chứng (`docs/EVIDENCE.md`): `wf run` tự ghi output, mã thoát, commit; `--file` nhận ảnh, log. File nằm ở `~/.stepgate/files`. Chỉ ảnh được gửi như ảnh, còn lại là chữ thuần, vì trang này có nút Duyệt. `wf run` không được miễn guard.
 - Giao diện (`web/`): danh sách run bên trái, thẻ chốt, các bước, `Diễn biến`. CSP cấm style inline và `url(`: icon là SVG trong `ICONS`, thanh tiến độ là từng đoạn. Nút Duyệt chỉ tô đậm khi không có lệnh lỗi và có file.
+- `proof` của bước: loại bằng chứng phải có (`log`, `image`), đi theo flow như `accept`.
+- Chủ mở lại bước đã xong (`reopenStep`), cả khi run đã đóng hoặc bước sau đang chạy. Lý do giữ trong sự kiện `reopen` tới khi bước xong lại. Agent biết ở lượt kế, không bị đánh thức.
+- Thống kê flow (`flowStats`) chỉ tính run có `base`: run tạo ra flow dùng id bước khác.
+- App macOS chỉ là vỏ của trang, thêm số chờ và thông báo. Phải nằm ở `~/Applications`: từ `/tmp` macOS không cho thông báo. Trang bị che thì WebKit không vẽ, chụp màn hình sẽ thấy trống.
 - Guard: luật `{match, step}` chỉ mở khi bước cổng có tên khớp `step` đang chạy; luật chỉ có regex thì cổng nào cũng mở. Holysheet đang bật.
 - `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
 
@@ -28,11 +32,12 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Flow | `src/flows.mjs`, `docs/FLOWS.md` |
 | Bằng chứng | `src/recorder.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
 | Trang web | `web/` |
+| App macOS | `mac/main.swift`, `mac/build.sh` (`npm run app`) |
 | Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 174/174.
+- `npm test`: 190/190.
 - Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
 - Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
 - Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.
@@ -45,6 +50,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
   - Hook và lệnh `wf` trỏ thẳng vào thư mục này: dời thư mục thì tạo lại link và chạy lại `wf install`.
 
 ## Việc tiếp theo
+0. Chủ cân nhắc: note và rule theo dự án (agent đề xuất, chủ duyệt). Chưa làm.
 1. Chạy lại `npm run e2e -- a|b|c|d|e|f` (gọi model thật, tốn tiền), thêm kịch bản dừng subagent bằng `TaskStop`.
 2. Thử việc 1-2 bước và phiên chờ chốt nhiều giờ.
 

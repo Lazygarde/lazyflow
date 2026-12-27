@@ -20,11 +20,20 @@ wf ui
 
 1. Giao việc như thường. Việc từ 3 bước, agent tự tạo run. Muốn chắc chắn: thêm "dùng wf".
 2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
-3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại.
+3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại, app đang mở cũng vậy: thoát app trước.
 
 4. Cột trái: menu chọn dự án, tab **Run** và **Flow**. Dự án khác đang chờ bạn thì vẫn báo.
 
 Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
+
+## App macOS
+
+`npm run app` dựng và cài vào `~/Applications/stepgate.app` (cần Xcode command line tools). Chạy lại sau khi dời thư mục stepgate hoặc sửa `mac/`.
+- Cửa sổ là trang web ở trên. Menu bar và Dock hiện số việc chờ bạn.
+- Có việc cần chốt: máy báo, bấm vào là mở đúng run. Cần cho phép thông báo; lỡ từ chối thì menu bar > **Bật thông báo…**.
+- macOS hỏi quyền đọc Desktop khi stepgate nằm ở đó: chọn Allow. Mỗi lần dựng lại app sẽ hỏi lại.
+- Đóng cửa sổ: app vẫn ở menu bar. Thoát app: server vẫn chạy.
+- App chưa có chữ ký Apple, chỉ dùng trên máy đã dựng nó.
 
 ## Chốt
 
@@ -74,7 +83,7 @@ Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:
 
 ## Gỡ
 
-`wf uninstall --project ~/code/shop`, `wf stop`, rồi xoá `~/.local/bin/wf` và `~/.stepgate`.
+Thoát app. `wf uninstall --project ~/code/shop`, `wf stop`, rồi xoá `~/Applications/stepgate.app`, `~/.local/bin/wf` và `~/.stepgate`.
 
 ## Giới hạn
 
