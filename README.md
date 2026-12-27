@@ -50,6 +50,7 @@ Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên
 Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xem ngay trên trang và cạnh nút Duyệt.
 - Bước có thể đòi đúng loại: **Log lệnh**, **Ảnh chụp**. Thiếu loại nào thì chưa đóng được, trang ghi rõ còn thiếu gì.
 - `wf ghi`: agent chạy lệnh qua `wf run`, tool tự lưu output, mã thoát, commit.
+- Khi xin duyệt, trang hiện **Code đổi từ đầu việc**: từng file, bấm vào để xem dòng nào đổi. Tool tự chụp, agent không sửa được.
 - `agent nộp`: ảnh, log agent đưa lên. Yếu hơn; file có từ trước khi bước bắt đầu thì bị đánh dấu.
 - File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Token, mật khẩu, khoá API trong log bị thay bằng `[đã che]`; khoá dạng lạ và khoá trong ảnh thì không.
 - Đừng cho phép sẵn `Bash(wf *)`: `wf run` chạy được mọi lệnh.

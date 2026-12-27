@@ -3,13 +3,14 @@
 `--evidence` is what the agent says. A file is what the owner can open. Part of the contract, next to `SPEC.md`. Code: `src/recorder.mjs` and `src/secrets.mjs` (CLI), `src/evidence.mjs` and `src/server.mjs`, `addFile` in `src/core.mjs`.
 
 ```
-run.files[]  id step try source(run|file) name type size sha tail[] old cmd|null exit|null ms|null head|null dirty|null at gone
+run.files[]  id step try source(run|file|diff) name type size sha tail[] old cmd|null exit|null ms|null head|null dirty|null at gone
 ```
 
 - A file belongs to one step and one try. After a retry the old ones stay in the history and no longer count.
 - **Rule**: a step with `accept` closes only with a file in its current try (`E_PROOF`). Other steps need only the text. A non-zero exit does not block: "test red before the fix" is right evidence. The page shows it in red.
 - **`step.proof`**: kinds the step must have, `log` (recorded by `wf run`) and `image` (a picture). Checked on `done`; `E_PROOF` names what is missing, the page shows the list. Left out in `plan` or a flow: kept; `null`: removed. Carried by flows like `accept`.
 - `source` `run`: recorded by `wf run`. `file`: handed in by the agent, weaker. `old`: the file was last changed before the step started; a warning, not an error.
+- **Diff of a gate** (`source` `diff`, `diffOf`): when a gate is asked, the server stores what changed in the code since `wf new`, next to the approve button. It is not evidence of the agent: `accept`, `proof` and `FILES_MAX` do not see it. `diffSince` compares content with the state kept at `wf new` (`meta.base`), new files included, commits or not. Of a file that was already edited before the run, git has no copy, so the diff holds those edits too and says so. At most `DIFF_MAX` characters, `DIFF_FILE_MAX` per file; secrets hidden first. No git repo, a run from before this, or git fails: no diff, the gate is asked all the same.
 
 ## CLI
 

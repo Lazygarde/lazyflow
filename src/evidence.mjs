@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { TAIL_LINES, clip } from './contract.mjs';
+import { DIFF_FILE_MAX, DIFF_MAX, TAIL_LINES, clip, parseDiff } from './contract.mjs';
+import { hideSecrets } from './secrets.mjs';
 
 const MAGIC = [
   ['image/png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
@@ -18,6 +19,32 @@ export const shaOf = (bytes) => createHash('sha256').update(bytes).digest('hex')
 export function tailOf(bytes) {
   const lines = bytes.subarray(-8192).toString('utf8').split('\n').map((l) => clip(l, 160)).filter(Boolean);
   return lines.slice(-TAIL_LINES);
+}
+
+const CUT = (n) => `[đã cắt ${n} ký tự]\n`;
+/** Whole files while there is room; of the others the name stays. */
+function capDiff(text) {
+  let room = DIFF_MAX;
+  return text.split(/^(?=diff --git )/m).map((part) => {
+    const at = part.search(/^@@/m);
+    const max = Math.min(DIFF_FILE_MAX, room);
+    if (at < 0 || part.length <= max) { room -= part.length; return part; }
+    const kept = part.slice(0, Math.max(at, part.lastIndexOf('\n', max) + 1));
+    room -= kept.length;
+    return `${kept}${kept.length === at ? '@@\n' : ''}${CUT(part.length - kept.length)}`;
+  }).join('');
+}
+
+/** The diff of a gate as a stored file: {bytes, name, tail}. `diff` = diffSince. */
+export function diffFile({ files, mixed, text }) {
+  const parts = parseDiff(text);
+  const sum = (key) => parts.reduce((n, f) => n + f[key], 0);
+  const more = mixed.length > 3 ? ` và ${mixed.length - 3} file khác` : '';
+  return {
+    bytes: Buffer.from(capDiff(hideSecrets(text))),
+    name: files ? `${files} file, +${sum('add')} −${sum('del')}` : 'Không đổi code',
+    tail: mixed.length ? [`Có cả phần sửa dở từ trước việc này: ${mixed.slice(0, 3).join(', ')}${more}`] : [],
+  };
 }
 
 export const filesDir = (home, run) => join(home, 'files', run);

@@ -1,6 +1,6 @@
 // stepgate page. Pure functions first (tested in Node), the DOM only below start().
 import {
-  APP, HEADER, LABELS, LIMITS, SILENT_MS, checkText, filesOf, graphemes, missingProof, reopenReason,
+  APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, reopenReason,
 } from '../src/contract.mjs';
 
 const MIN = 60000;
@@ -291,7 +291,7 @@ export function failedCommands({ steps }) {
 
 /** Who made a file, and what makes it weak. */
 export const fileFacts = (f) => [
-  f.source === 'run' ? 'wf ghi' : 'agent nộp',
+  { run: 'wf ghi', [DIFF_SOURCE]: 'wf chụp lúc xin duyệt' }[f.source] ?? 'agent nộp',
   f.head && `${f.head}${f.dirty ? ' + chưa commit' : ''}`,
   f.source === 'run' && duration(f.ms),
   f.gone && 'file đã dọn',
@@ -427,6 +427,7 @@ function start() {
   };
   const snaps = new Map(); // run id -> {run, got}: what the overview shows; null `run` = could not be read
   let snapped = false; // the overview has its data
+  const diffs = new Map(); // address of a diff -> {files, open: paths, all} once read, {error} when it cannot be
   const drafts = new Map(); // decision id -> {text, sending, sent, error, request}
   const draft = (id) => { if (!drafts.has(id)) drafts.set(id, { text: '' }); return drafts.get(id); };
   let shown = ''; // decision ids on screen
@@ -753,6 +754,43 @@ function start() {
         : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `Không có file, chỉ có lời agent: ${bare.join(', ')}`))));
   }
 
+  async function loadDiff(href) {
+    diffs.set(href, {});
+    try {
+      const res = await fetch(href, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      diffs.set(href, { files: parseDiff(await res.text()), open: new Set(), all: false });
+      calmUntil = Math.max(calmUntil, Date.now() + 700); // the buttons below have just moved
+    } catch { diffs.set(href, { error: true }); }
+    render();
+  }
+
+  const DIFF_FILES = 8;
+  const DIFF_LINES = 300;
+  const DIFF_KINDS = { new: 'mới', deleted: 'xoá' };
+  /** What changed in the code since the run began: every file with its numbers, a click shows the lines. */
+  function diffBox(run, f) {
+    const href = fileHref(run, f);
+    if (href && f.size && !diffs.has(href)) loadDiff(href);
+    const diff = diffs.get(href) ?? {};
+    const files = diff.files ?? [];
+    const row = (x) => {
+      const shown = diff.open.has(x.path);
+      return h('li', { key: x.path }, h('details', { on: { toggle: (ev) => { if (ev.target.open !== shown) { diff.open[ev.target.open ? 'add' : 'delete'](x.path); render(); } } } },
+        h('summary', { 'data-f': `diff:${f.id}:${x.path}` }, h('span', { class: 'path' }, x.path), DIFF_KINDS[x.kind] && h('span', { key: 'kind', class: 'tag' }, DIFF_KINDS[x.kind]),
+          x.binary ? h('span', { key: 'binary', class: 'count' }, 'nhị phân') : h('span', { key: 'count', class: 'count' }, h('b', { class: 'plus' }, `+${x.add}`), ' ', h('b', { class: 'minus' }, `−${x.del}`))),
+        shown && x.lines.length > 0 && h('pre', null, x.lines.slice(0, DIFF_LINES).map((l, i) => h('span', { key: i, 'data-d': l[0] }, l || ' '))),
+        shown && x.lines.length > DIFF_LINES && h('p', { class: 'hint' }, `Còn ${x.lines.length - DIFF_LINES} dòng trong diff đầy đủ`)));
+    };
+    return h('section', { key: 'diff', class: 'proofs diff' },
+      h('h4', { key: 'head' }, `Code đổi từ đầu việc: ${f.size ? f.name : 'không có gì'}`, href && f.size > 0 && h('a', { key: 'all', href, target: '_blank', rel: 'noopener noreferrer', 'data-f': `diff:${f.id}` }, 'Mở cả diff')),
+      f.tail[0] && h('p', { key: 'mixed', class: 'bare' }, f.tail[0]),
+      f.gone && h('p', { key: 'gone', class: 'bare' }, 'Diff đã dọn'),
+      diff.error && h('p', { key: 'error', class: 'error' }, 'Chưa tải được diff'),
+      files.length > 0 && h('ul', { key: 'files' }, (diff.all ? files : files.slice(0, DIFF_FILES)).map(row)),
+      files.length > DIFF_FILES && h('button', { key: 'more', class: 'plain more', 'data-f': `diff-more:${f.id}`, on: { click: () => { diff.all = !diff.all; render(); } } }, diff.all ? 'Thu gọn' : `Xem hết ${files.length} file`));
+  }
+
   /** `far`: the card stands outside the page of its run, so it names the run. */
   function decisionCard(run, d, at, far = false) {
     const mine = draft(d.id);
@@ -764,6 +802,7 @@ function start() {
     const known = run.steps.some((s) => s.id === d.step);
     const permit = d.kind !== 'ask';
     const proof = d.kind === 'gate' && known && proofBefore(run, d.step);
+    const changed = diffOf(run, d);
     // Approve stands out only when nothing speaks against it.
     const weak = proof && (failedCommands(proof).length > 0 || (proof.bare.length > 0 && !proof.files));
     return h('article', { key: d.id, class: 'decision', 'aria-labelledby': `q-${d.id}`, 'aria-busy': mine.sending ? 'true' : null },
@@ -776,6 +815,7 @@ function start() {
       h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
       h('p', { key: 'why', class: 'why' }, d.why),
       proof && proofBox(run, proof),
+      changed && diffBox(run, changed),
       gone
         ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
         : h('div', { key: 'options', class: permit ? 'options permit' : 'options' }, d.options.map((o, i) => h('button', {
@@ -880,7 +920,8 @@ function start() {
       s && reopenBox(s),
       decisions.length > 0 && h('section', { key: 'decisions' }, h('h3', null, 'Bạn quyết'), h('ul', { class: 'rows' }, decisions.map((d) => h('li', { key: d.id },
         h('span', null, d.q),
-        h('b', { class: d.status === 'open' ? 'wait' : null }, d.status === 'open' ? LABELS.waiting : d.status === 'void' ? 'Không cần chốt nữa' : answerText(d)))))),
+        h('b', { class: d.status === 'open' ? 'wait' : null }, d.status === 'open' ? LABELS.waiting : d.status === 'void' ? 'Không cần chốt nữa' : answerText(d)),
+        d.status !== 'open' && diffOf(run, d) && diffBox(run, diffOf(run, d)))))),
       cards.length > 0 && h('section', { key: 'cards' }, h('h3', null, 'Agent'), h('ul', { class: 'rows' }, cards.map((a) => h('li', { key: a.id },
         h('span', { class: 'head' }, h('b', null, a.name), status(a.status, LABELS.agent[a.status]), many && h('span', { class: 'tag' }, `Lần ${a.try}`),
           (a.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((a.endedAt ? ms(a.endedAt) : at) - ms(a.startedAt)))),
@@ -890,7 +931,7 @@ function start() {
         h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', { 'data-e': ev.type },
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
-        t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run, run.files.filter((f) => f.step === id && f.try === t.try))),
+        t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run, run.files.filter((f) => f.step === id && f.try === t.try && f.source !== DIFF_SOURCE))),
       ])));
   }
 

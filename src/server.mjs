@@ -8,10 +8,10 @@ import {
   APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, FILE_MAX, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
   WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
 } from './contract.mjs';
-import { addFile, answerDecision, checkSavable, createRun, gateState, linkFlow, reopenStep, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
-import { dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf } from './evidence.mjs';
+import { addFile, answerDecision, attachDiff, checkSavable, createRun, gateState, linkFlow, reopenStep, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
+import { diffFile, dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf } from './evidence.mjs';
 import { currentOf, finishFlow, flowId, flowName, flowStats, pickFlow, revertFlow, saveFlow } from './flows.mjs';
-import { changedSince, projectOf, readState } from './gitstate.mjs';
+import { changedSince, diffSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
 import { hideInArgs } from './secrets.mjs';
 import { logPath, makeHome, openStore, writeAtomic } from './store.mjs';
@@ -203,15 +203,39 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     } catch (err) { log(`gate check: ${err.message}`); } finally { checking = false; }
   }
 
-  function command({ id, cmd, args: given, session, cwd }) {
+  /**
+   * The slow git work of a command, done before the queue: hooks wait there. `new`: the code the run starts from.
+   * `start` of a gate that will ask: the code it is asked for, and what changed since the run began. A change after this moment makes the gate stale.
+   */
+  async function codeFor(cmd, args, cwd) {
+    const at = (dir) => (typeof dir === 'string' && dir ? readState(dir) : null);
+    try {
+      if (cmd === 'new') return { state: await at(cwd) };
+      if (cmd !== 'start') return null;
+      const ref = parseRef(args.ref);
+      const { run, meta } = store.get(ref.run);
+      const step = run.steps.find((s) => s.id === ref.step);
+      const last = run.decisions.findLast((d) => d.step === step.id && d.try === step.try && d.kind === 'gate' && d.status !== 'void');
+      if (!step.gate || step.status !== 'pending' || (last && last.answer?.option !== 1)) return null;
+      const dir = await at(cwd) ? cwd : run.cwd;
+      const diff = await diffSince(meta.base, dir).catch((err) => { log(`diff ${args.ref}: ${err.message}`); return null; });
+      return { state: diff?.state ?? await at(dir), diff };
+    } catch (err) {
+      if (!(err instanceof WfError || err instanceof TypeError)) log(`code for ${cmd}: ${err.message}`); // a bad call is refused later
+      return null;
+    }
+  }
+
+  async function command({ id, cmd, args: given, session, cwd }) {
     requestId(id);
     const args = hideInArgs(given);
     nullOr(session, 'string', 'session', 'chữ');
+    const code = await codeFor(cmd, args, cwd);
     return store.enqueue(async () => {
       const old = store.replyOf(id);
       if (old) return old;
       const runId = runIdOf(cmd, args);
-      const ctx = { now: now(), session: session || null, cwd, url };
+      const ctx = { now: now(), session: session || null, cwd, url, codeState: code?.state ?? null };
       if (runId === null) {
         if (typeof args.kind === 'string' && typeof cwd === 'string' && cwd) {
           const project = await projectOf(cwd);
@@ -240,10 +264,17 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
         const step = entry.run.steps.find((s) => s.id === parseRef(args.ref).step);
         if (step?.gate && step.status === 'pending') {
           await checkGate(entry, gateState(entry, step.id));
-          ctx.codeState = (typeof cwd === 'string' && cwd && await readState(cwd)) || await readState(entry.run.cwd);
+          ctx.codeState ??= (typeof cwd === 'string' && cwd && await readState(cwd)) || await readState(entry.run.cwd);
         }
       }
-      const { entry, body, wrote } = runCommand(entryOf(runId), cmd, args, ctx);
+      let { entry, body, wrote } = runCommand(entryOf(runId), cmd, args, ctx);
+      if (wrote && cmd === 'start' && body.data.decision && code?.diff) {
+        const { bytes, name, tail } = diffFile(code.diff);
+        const added = attachDiff(entry, body.data.decision, { name, tail, size: bytes.length, sha: shaOf(bytes) });
+        await makeFilesDir(home, runId);
+        await writeAtomic(filePath(home, runId, added.file.id), bytes);
+        entry = added.entry;
+      }
       if (wrote) await store.commit(entry, { id, body });
       if (cmd === 'finish' || cmd === 'cancel') sweepFiles();
       return body;

@@ -65,6 +65,8 @@ export const FILE_MAX = 10485760; // bytes of one evidence file
 export const FILES_MAX = 30; // evidence files per try of a step: a full one always has what `done` needs
 export const LOG_HEAD = 200000; // characters kept of the output of `wf run`
 export const LOG_TAIL = 800000;
+export const DIFF_MAX = 1000000; // characters of the diff shown with a gate
+export const DIFF_FILE_MAX = 100000; // of one file in it
 export const TAIL_LINES = 6; // last lines of a text file, shown on the page
 export const WAIT_MAX_S = 25; // one long poll
 export const SSE_PING_MS = 15000;
@@ -127,6 +129,7 @@ export const FLOW_VERDICTS = Object.freeze(['saved', 'keep', 'none']); // run.fl
 export const PROOF_KINDS = Object.freeze(['log', 'image']); // step.proof: recorded by `wf run`; a picture
 export const PROOF_LABELS = Object.freeze({ log: 'log lệnh (wf run)', image: 'ảnh chụp (--file)' });
 export const FILE_SOURCES = Object.freeze(['run', 'file']); // recorded by `wf run`, or handed in by the agent
+export const DIFF_SOURCE = 'diff'; // taken by the server when a gate is asked; not evidence of the agent
 export const RUN_ID_RE = /^r[0-9a-z]{3,5}$/;
 export const STEP_ID_RE = /^[a-z][a-z0-9_-]{0,15}$/;
 export const DECISION_ID_RE = /^(r[0-9a-z]{3,5})-d([1-9]\d*)$/; // group 1 = run id
@@ -329,7 +332,31 @@ export function deriveSteps(run) {
 }
 
 /** Evidence of a step in its current try. */
-export const filesOf = (run, step) => run.files.filter((f) => f.step === step.id && f.try === step.try);
+export const filesOf = (run, step) => run.files.filter((f) => f.step === step.id && f.try === step.try && f.source !== DIFF_SOURCE);
+/** What changed in the code since the run began, taken when this gate was asked; or null. */
+export const diffOf = (run, d) => run.files.find((f) => f.source === DIFF_SOURCE && f.step === d.step && f.try === d.try && f.at === d.askedAt) ?? null;
+
+/** Files of a git diff: [{path, kind: 'new'|'deleted'|'changed', binary, add, del, lines}]. `lines` start at the first hunk. */
+export function parseDiff(text) {
+  const files = [];
+  let file = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) { // no renames, so both names are the same
+      const names = line.slice('diff --git '.length);
+      file = { path: names.startsWith('a/') ? names.slice(2, (names.length - 1) / 2) : names, kind: 'changed', binary: false, add: 0, del: 0, lines: [] };
+      files.push(file);
+    } else if (!file) continue;
+    else if (file.lines.length || line.startsWith('@@')) {
+      file.lines.push(line);
+      if (line[0] === '+') file.add += 1;
+      if (line[0] === '-') file.del += 1;
+    } else if (line.startsWith('new file')) file.kind = 'new';
+    else if (line.startsWith('deleted file')) file.kind = 'deleted';
+    else if (line.startsWith('Binary files')) file.binary = true;
+  }
+  for (const f of files) if (f.lines.at(-1) === '') f.lines.pop();
+  return files;
+}
 
 const PROOF_IS = { log: (f) => f.source === 'run', image: (f) => f.type.startsWith('image/') };
 /** Kinds of evidence the step asks for and does not have in its current try. */

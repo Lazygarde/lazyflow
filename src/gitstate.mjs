@@ -1,6 +1,6 @@
 // What the code looked like when a gate was asked, and which files are different now. Reads only, never writes to the repo.
 import { execFile } from 'node:child_process';
-import { lstat, readlink, realpath } from 'node:fs/promises';
+import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const TIMEOUT_MS = 10000;
@@ -82,4 +82,46 @@ export async function changedSince(old) {
   const after = await blobsAt(old.root, now.head, list);
   const idOf = (state, blobs, path) => (Object.hasOwn(state.dirty, path) ? state.dirty[path] : blobs.get(path) ?? null);
   return list.filter((path) => idOf(old, before, path) !== idOf(now, after, path)).sort();
+}
+
+const NEW_FILE_MAX = 200000; // bytes of a file git does not know yet, above this only its size is shown
+const NOT_SHOWN = 'không hiện nội dung';
+
+/** The diff of a file git does not track, written like git would. */
+async function newFile(root, path) {
+  const full = join(root, path);
+  const stat = await lstat(full).catch(() => null);
+  if (!stat || stat.isDirectory()) return '';
+  const head = `diff --git a/${path} b/${path}\nnew file mode ${stat.isSymbolicLink() ? '120000' : stat.mode & 0o111 ? '100755' : '100644'}\n`;
+  if (!stat.isSymbolicLink() && stat.size > NEW_FILE_MAX) return `${head}Binary files /dev/null and b/${path} differ (${stat.size} byte, ${NOT_SHOWN})\n`;
+  const bytes = stat.isSymbolicLink() ? Buffer.from(await readlink(full)) : await readFile(full).catch(() => null);
+  if (bytes === null) return '';
+  if (bytes.includes(0)) return `${head}Binary files /dev/null and b/${path} differ\n`;
+  if (!bytes.length) return head;
+  const lines = bytes.toString('utf8').split('\n');
+  const open = lines.at(-1) !== '';
+  if (!open) lines.pop();
+  return `${head}--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n${open ? '\\ No newline at end of file\n' : ''}`;
+}
+
+/**
+ * What changed in the folder `cwd` since `old` (a readState): {state, files: number, mixed: [paths], text}, or null when that cannot be told.
+ * `mixed`: files that were already edited before `old`; git keeps no copy of that moment, so those edits are in the text too.
+ */
+export async function diffSince(old, cwd) {
+  const now = await readState(cwd);
+  if (!old || !now) return null;
+  // Another worktree of the same repo: its files were never part of the old state, only the commit is shared.
+  const from = now.root === old.root ? old : { ...old, root: now.root, dirty: {} };
+  const base = from.head ?? await line(now.root, ['hash-object', '-t', 'tree', '--stdin']);
+  if (from.head !== null) try { await git(now.root, ['cat-file', '-e', base]); } catch { return null; } // another repo, or the commit is gone
+  const paths = await changedSince(from);
+  if (!paths.length) return { state: now, files: 0, mixed: [], text: '' };
+  const text = [];
+  for (const part of chunks(paths)) {
+    text.push(await git(now.root, ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/', base, '--', ...part]));
+    const unknown = (await git(now.root, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...part])).split('\0').filter(Boolean);
+    for (const path of unknown) text.push(await newFile(now.root, path));
+  }
+  return { state: now, files: paths.length, mixed: paths.filter((p) => Object.hasOwn(from.dirty, p)), text: text.join('') };
 }

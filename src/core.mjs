@@ -1,7 +1,7 @@
 // State machine. Pure: no clock, no I/O, the input entry is never changed. SPEC section 4.
 // entry = the stored form: { v, run, meta: { requests, gateIds, removedIds, delivered } }.
 import {
-  AGENT_ACTIONS, COMMANDS, COUNTS, ENV, EVENTS_MAX, EXIT, FILES_MAX, FILE_SOURCES, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
+  AGENT_ACTIONS, COMMANDS, COUNTS, DIFF_SOURCE, ENV, EVENTS_MAX, EXIT, FILES_MAX, FILE_SOURCES, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
   PERMIT_WHY, PROOF_KINDS, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, filesOf, formatRef, hasRoom, parseRef, permitQuestion,
   proofGap, reopenReason,
 } from './contract.mjs';
@@ -456,8 +456,8 @@ export function runIdOf(cmd, args) {
   return args.run;
 }
 
-/** `wf new`. ctx: {now, session, cwd, url, flow}; flow = {link, version} of pickFlow. Returns {entry, body}. */
-export function createRun(id, args, { now, session = null, cwd, url, flow = null }) {
+/** `wf new`. ctx: {now, session, cwd, url, flow, codeState}; flow = {link, version} of pickFlow. Returns {entry, body}. */
+export function createRun(id, args, { now, session = null, cwd, url, flow = null, codeState = null }) {
   if (typeof cwd !== 'string' || !cwd) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
   checkCount('steps', args.steps, COUNTS.steps);
   const texts = textCollector();
@@ -469,7 +469,7 @@ export function createRun(id, args, { now, session = null, cwd, url, flow = null
     id, goal, kind, cwd, session, rev: 1, seq: 0, status: 'active',
     flow: flow?.link ?? null, steps, decisions: [], agents: [], files: [], events: [], createdAt: now, updatedAt: now,
   };
-  const entry = { v: PROTOCOL, run, meta: { requests: [], gateIds: [], removedIds: [], delivered: [] } };
+  const entry = { v: PROTOCOL, run, meta: { requests: [], gateIds: [], removedIds: [], delivered: [], base: codeState } };
   rememberGates(entry);
   addEvent(run, now, 'new', null, { text: goal });
   finalize(entry, now);
@@ -507,6 +507,19 @@ export function addFile(entry, { ref: text, source, name, mtime = null, cmd = nu
   run.files.push(file);
   step.updatedAt = now;
   return { entry: finalize(draft, now), file, wrote: true };
+}
+
+/** Adds what changed in the code to the gate that was just asked, as part of the same write. `file`: {name, size, sha, tail}. Returns {entry, file}. */
+export function attachDiff(entry, decisionId, { name, size, sha, tail }) {
+  const draft = structuredClone(entry);
+  const { run } = draft;
+  const { step, try: number, askedAt } = run.decisions.find((d) => d.id === decisionId);
+  const file = {
+    id: `f${run.files.length + 1}`, step, try: number, source: DIFF_SOURCE, name, type: 'text/plain', size, sha, tail,
+    old: false, cmd: null, exit: null, ms: null, head: null, dirty: null, at: askedAt, gone: false,
+  };
+  run.files.push(file);
+  return { entry: draft, file };
 }
 
 /** The run a flow was saved from. Works on a finished run too. Returns {entry, body}. */

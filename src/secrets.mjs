@@ -13,8 +13,8 @@ const VALUE = '(?:(\\\\{1,7}["\'])(?:(?!\\\\{1,7}["\'])[^\\n]){0,50000}|"(?:\\\\
   + '|(?:[^\\s"\'`&,;)}\\]\\\\]|\\\\(?!["\'nrt])|&(?![\\w.-]{1,40}=)|[,;)}\\]](?=[^\\s"\'`,;)}\\]\\\\])){1,50000})';
 
 const PEM = '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----';
-/** A word starts here; also after an escaped line break, an URL escape or a colour code. */
-const START = '(?:(?<![\\w-])|(?<=\\\\[nrt])|(?<=%[0-9A-Fa-f]{2})|(?<=\\x1b\\[[\\d;]{0,20}m))';
+/** A word starts here; also after an escaped line break, an URL escape, a colour code or the minus of a diff line. */
+const START = '(?:(?<![\\w-])|(?<=\\\\[nrt])|(?<=%[0-9A-Fa-f]{2})|(?<=(?<![^\\n])-)|(?<=\\x1b\\[[\\d;]{0,20}m))';
 const FORMATS = [
   'gh[pousr]_[A-Za-z0-9]{20,20000}', 'github_pat_\\w{20,20000}', 'gl(?:pat|dt|rt|cbt|ptt|ft|oas|soat|agent)-[\\w.-]{20,20000}',
   'sk-(?=[\\w-]{0,200}\\d)[\\w-]{20,20000}', '[srp]k_(?:live|test)_[A-Za-z0-9]{16,20000}', 'whsec_[A-Za-z0-9+/=]{20,20000}',
