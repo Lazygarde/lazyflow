@@ -5,6 +5,7 @@ import {
 
 const MIN = 60000;
 const ms = (iso) => Date.parse(iso);
+const sameDay = (iso, at) => new Date(iso).toDateString() === new Date(at).toDateString();
 
 /** Default run: newest with an open decision, else newest active, else newest. `runs` is newest first. */
 export const pickRun = (runs) =>
@@ -123,16 +124,62 @@ export function projectList(runs, flows) {
   })).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 }
 
-/** Address of a view. `flow` '' = the list of flows without a choice yet. */
+/** Lanes of the overview, in reading order. The same rule counts the tiles and fills the columns. */
+export const LANES = Object.freeze([
+  Object.freeze({ id: 'wait', name: LABELS.waiting }), Object.freeze({ id: 'run', name: LABELS.run.active }),
+  Object.freeze({ id: 'stuck', name: 'Kẹt / lỗi' }), Object.freeze({ id: 'done', name: 'Xong hôm nay' }),
+]);
+
+/** List items whose snapshot the overview needs: every active run, and what closed today. */
+export const watchedRuns = (runs, at) => runs.filter((r) => r.status === 'active' || sameDay(r.updatedAt, at));
+
+/** Minutes since anything happened in an active run where no step runs and nothing is asked, or null: its agent may have stopped. */
+export function idleMinutes(run, at) {
+  if (run.status !== 'active' || openDecisions(run).length || run.steps.some((s) => s.status === 'running')) return null;
+  const quiet = at - ms(run.updatedAt);
+  return quiet >= SILENT_MS ? Math.floor(quiet / MIN) : null;
+}
+
+const finishedAt = (run) => run.events.findLast((ev) => ev.type === 'finish')?.at ?? run.updatedAt;
+
+/** Lane of a run at the time `at`, or null when the overview does not show it. */
+export function laneOf(run, at) {
+  if (run.status !== 'active') return run.status === 'done' && sameDay(finishedAt(run), at) ? 'done' : null;
+  if (openDecisions(run).length) return 'wait';
+  const stuck = idleMinutes(run, at) !== null || run.steps.some((s) => s.status === 'failed' || silentMinutes(run, s, at) !== null);
+  return stuck ? 'stuck' : 'run';
+}
+
+/** Map lane id -> runs. Open runs keep their place while they work: newest created first. Done: last finished first. */
+export function lanes(runs, at) {
+  const by = (time) => (a, b) => ms(time(b)) - ms(time(a)) || a.id.localeCompare(b.id);
+  return new Map(LANES.map(({ id }) => [id, runs.filter((r) => laneOf(r, at) === id).sort(by(id === 'done' ? finishedAt : (r) => r.createdAt))]));
+}
+
+/** Steps worth a line on the card of a run: at work, waiting or failed; else the ones that can start. */
+export function cardSteps(run) {
+  if (run.status !== 'active') return [];
+  const now = run.steps.filter((s) => ['running', 'waiting', 'failed'].includes(stepState(s)));
+  return now.length ? now : run.steps.filter((s) => s.ready);
+}
+
+export const FEED_KINDS = Object.freeze({ all: null, ask: ['ask', 'gate', 'stale', 'answer', 'reopen'], fail: ['fail', 'stale'] });
+/** Events of many runs in one list, newest first; `kind` is a key of FEED_KINDS. */
+export const mergedFeed = (runs, kind = 'all') => runs
+  .flatMap((run) => feed(run).map((ev) => ({ ...ev, key: `${run.id}:${ev.key}`, run })))
+  .filter((ev) => !FEED_KINDS[kind] || FEED_KINDS[kind].includes(ev.type))
+  .sort((a, b) => ms(b.at) - ms(a.at)); // stable: events of one write keep their order
+
+/** Address of a view: nothing = the overview; `run` or `flow` '' = that list without a choice yet. */
 export function pageUrl({ project, sel, view, flowId }) {
   const query = new URLSearchParams();
   if (project) query.set('project', project);
-  if (view === 'flows') query.set('flow', flowId ?? ''); else if (sel) query.set('run', sel);
+  if (view === 'flows') query.set('flow', flowId ?? ''); else if (view === 'runs') query.set('run', sel ?? '');
   return `?${query}`;
 }
 export function readUrl(search) {
   const query = new URLSearchParams(search);
-  return { project: query.get('project') || null, sel: query.get('run'), view: query.has('flow') ? 'flows' : 'runs', flowId: query.get('flow') || null };
+  return { project: query.get('project') || null, sel: query.get('run') || null, view: query.has('flow') ? 'flows' : query.has('run') ? 'runs' : 'home', flowId: query.get('flow') || null };
 }
 
 export const STATS_MIN = 3; // runs before one step is called the slowest
@@ -317,6 +364,7 @@ const ICONS = Object.freeze({
   gate: 'M8 2l5 1.8v3.7c0 3.2-2.1 5.3-5 6.5-2.9-1.2-5-3.3-5-6.5V3.8z', clock: 'M8 4.8V8l2.2 1.4M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0',
   alert: 'M8 2.5l6 10.8H2zM8 6.6v3M8 11.4v.01', back: 'M3 6h6.5a3.5 3.5 0 0 1 0 7H6M3 6l3-3M3 6l3 3', note: 'M3 4.5h10M3 8h10M3 11.5h6',
   image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6v.01',
+  home: 'M2.5 2.5h4.6v4.6H2.5zM8.9 2.5h4.6v4.6H8.9zM2.5 8.9h4.6v4.6H2.5zM8.9 8.9h4.6v4.6H8.9z',
   flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
 });
 export const EVENT_ICONS = Object.freeze({
@@ -372,10 +420,13 @@ function start() {
   const $ = (id) => document.getElementById(id);
   const app = $('app');
   const state = {
-    runs: null, run: null, got: 0, ...readUrl(location.search), // project null = all; view: runs | flows
+    runs: null, run: null, got: 0, ...readUrl(location.search), // project null = all; view: home | runs | flows
+    lane: null, feedKind: 'all', // overview: lane on its own, kind of events
     flows: [], stats: null, flowOpen: false, flowError: null, flowBusy: false, // stats = {id, ...} of the flow on screen; flowOpen = panel beside a run
     step: null, hover: null, menu: false, feedAll: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
   };
+  const snaps = new Map(); // run id -> {run, got}: what the overview shows; null `run` = could not be read
+  let snapped = false; // the overview has its data
   const drafts = new Map(); // decision id -> {text, sending, sent, error, request}
   const draft = (id) => { if (!drafts.has(id)) drafts.set(id, { text: '' }); return drafts.get(id); };
   let shown = ''; // decision ids on screen
@@ -384,7 +435,7 @@ function start() {
   let placed = null; // graph that was scrolled to the current step
   let focusNext = false;
 
-  const now = () => (state.run ? ms(state.run.now) + Math.max(0, Date.now() - state.got) : Date.now());
+  const now = () => (state.view !== 'home' && state.run ? ms(state.run.now) + Math.max(0, Date.now() - state.got) : Date.now());
 
   // ---- data
 
@@ -398,15 +449,33 @@ function start() {
   let busy = false;
   let again = null;
   let retry = null;
+  /** Snapshots for the overview. A run that cannot be read is left out, the others still show. */
+  async function loadSnaps(runs, force) {
+    const wanted = watchedRuns(runs, Date.now());
+    await Promise.all(wanted.filter((r) => force || !(snaps.get(r.id)?.seq >= r.seq)).map(async (r) => {
+      try {
+        const run = await get(`/api/runs/${encodeURIComponent(r.id)}`);
+        if (force || !(snaps.get(r.id)?.seq > run.seq)) snaps.set(r.id, { run, seq: run.seq, got: Date.now() });
+      } catch (err) {
+        if (!isServerError(err)) throw err;
+        snaps.set(r.id, { run: null, seq: r.seq });
+      }
+    }));
+    const ids = new Set(wanted.map((r) => r.id));
+    for (const id of snaps.keys()) if (!ids.has(id)) snaps.delete(id);
+    snapped = true;
+  }
+
   /** One refresh at a time; calls made meanwhile are merged into one more round. */
   async function refresh(force = false) {
     if (busy) { again = again || force; return; }
     busy = true;
     try {
       const { runs } = await get('/api/runs');
+      if (state.view === 'home') await loadSnaps(runs, force);
       state.runs = runs;
-      state.sel ??= pickRun(inProject(runs));
-      const { sel } = state;
+      if (state.view === 'runs') state.sel ??= pickRun(inProject(runs));
+      const sel = state.view === 'runs' ? state.sel : null;
       const item = runs.find((r) => r.id === sel);
       if (sel && (force || state.run?.id !== sel || !item || item.seq > state.run.seq)) {
         const run = await get(`/api/runs/${encodeURIComponent(sel)}`);
@@ -451,9 +520,11 @@ function start() {
     const before = pageUrl(state);
     Object.assign(state, to, { menu: false, flowOpen: false, step: null, hover: null, feedAll: false, error: null, flowError: null });
     if (state.view === 'flows') state.flowId ??= inProject(state.flows)[0]?.id ?? null;
-    else state.sel ??= pickRun(inProject(state.runs ?? []));
+    else if (state.view === 'runs') state.sel ??= pickRun(inProject(state.runs ?? []));
     if (push && pageUrl(state) !== before) window.history.pushState(null, '', pageUrl(state));
     if (state.run?.id !== state.sel) state.run = null;
+    const snap = state.view === 'runs' && snaps.get(state.sel);
+    if (snap?.run && !(state.run?.seq >= snap.seq)) Object.assign(state, { run: snap.run, got: snap.got }); // no wait on the way from the overview
     if (state.stats?.id !== state.flowId) state.stats = null;
     render();
     refresh();
@@ -463,7 +534,7 @@ function start() {
     const stays = (list, id) => !project || list.find((x) => x.id === id)?.project === project;
     const none = project && !state.runs.some((r) => r.project === project);
     go({
-      project: project || null, view: none ? 'flows' : state.view,
+      project: project || null, view: none && state.view === 'runs' ? 'flows' : state.view,
       sel: stays(state.runs, state.sel) ? state.sel : null, flowId: stays(state.flows, state.flowId) ? state.flowId : null,
     });
     focusOn('project');
@@ -564,22 +635,30 @@ function start() {
   const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { class: 'mark' }, icon(s === 'lost' ? 'waiting' : s)), label);
   const evidence = (text) => linkParts(text).map((p) => (p.href
     ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.text) : p.text));
-  const fileHref = (f) => (f.gone ? null : `/api/files/${state.run.id}/${f.id}`);
-  const fileItem = (f) => {
+  const fileHref = (run, f) => (f.gone ? null : `/api/files/${run.id}/${f.id}`);
+  const fileItem = (run, f) => {
     const image = f.type.startsWith('image/') && !f.gone;
-    const open = (...kids) => (f.gone ? h('span', null, ...kids) : h('a', { href: fileHref(f), target: '_blank', rel: 'noopener noreferrer', 'data-f': `file:${f.id}` }, ...kids));
+    const open = (...kids) => (f.gone ? h('span', null, ...kids) : h('a', { href: fileHref(run, f), target: '_blank', rel: 'noopener noreferrer', 'data-f': `file:${f.id}` }, ...kids));
     return h('li', { key: f.id, class: image ? 'file image' : 'file' },
-      image && open(h('img', { src: fileHref(f), alt: f.name, width: '96', height: '96' })),
+      image && open(h('img', { src: fileHref(run, f), alt: f.name, width: '96', height: '96' })),
       h('div', null,
         h('span', { class: 'head' }, open(f.cmd ?? f.name), f.source === 'run' && h('b', { class: f.exit ? 'exit bad' : 'exit' }, `thoát ${f.exit}`)),
         h('small', null, fileFacts(f)),
         f.old && h('b', { class: 'quiet' }, 'File có trước khi bước bắt đầu'),
         f.tail.length > 0 && h('details', null, h('summary', null, 'Cuối log'), h('pre', null, f.tail.join('\n')))));
   };
-  const fileList = (files) => files.length > 0 && h('ul', { class: 'files' }, files.map(fileItem));
-  const titleOf = (id) => state.run.steps.find((s) => s.id === id)?.title ?? id;
+  const fileList = (run, files) => files.length > 0 && h('ul', { class: 'files' }, files.map((f) => fileItem(run, f)));
+  const titleOf = (id, run = state.run) => run.steps.find((s) => s.id === id)?.title ?? id;
 
-  function openStep(id) {
+  function openStep(id, run = state.run) {
+    if (state.view !== 'runs') {
+      go({ view: 'runs', sel: run.id });
+      state.step = id;
+      render();
+      focusOn('detail');
+      showStep(id);
+      return;
+    }
     state.step = state.step === id ? null : id;
     state.flowOpen = false;
     render();
@@ -599,7 +678,7 @@ function start() {
   function showStep(id) {
     const graph = app.querySelector('.graph');
     const box = app.querySelector(`[data-step="${CSS.escape(id)}"]`)?.getBoundingClientRect();
-    if (!box) return;
+    if (!graph || !box) return;
     const view = graph.getBoundingClientRect();
     if (box.left < view.left) graph.scrollLeft -= view.left - box.left + 24;
     else if (box.right > view.right) graph.scrollLeft += box.right - view.right + 24;
@@ -613,27 +692,29 @@ function start() {
       ev.preventDefault();
       const { menu } = state;
       go(to);
-      focusOn(menu ? 'menu' : key);
+      if (!app.querySelector(`[data-f="${CSS.escape(menu ? 'menu' : key)}"]`)) focusOn('goal'); else focusOn(menu ? 'menu' : key);
     } },
   }, ...kids);
   const flowTitle = (flow) => `${flow.kind} v${flow.versions.at(-1).n}`;
+
+  const projectOf = (run) => state.runs?.find((r) => r.id === run.id)?.project ?? run.flow?.project ?? run.cwd;
+  const nameOf = (path) => projectList(state.runs ?? [], state.flows).find((p) => p.path === path)?.name ?? projectName(path);
 
   function sideBar(at) {
     const runs = inProject(state.runs);
     const flows = inProject(state.flows);
     const { sel, project, view } = state;
     const projects = projectList(state.runs, state.flows);
-    const nameOf = (path) => projects.find((p) => p.path === path)?.name ?? projectName(path);
-    const others = totalOpen(runs.filter((r) => r.id !== sel || view === 'flows'));
+    const others = view === 'home' ? 0 : totalOpen(runs.filter((r) => r.id !== sel || view === 'flows')); // the overview shows them itself
     const elsewhere = totalOpen(state.runs) - totalOpen(runs);
-    const item = (r) => link(`run:${r.id}`, { view: 'runs', sel: r.id }, { 'aria-current': r.id === sel ? 'page' : null },
+    const item = (r) => link(`run:${r.id}`, { view: 'runs', sel: r.id }, { 'aria-current': view === 'runs' && r.id === sel ? 'page' : null },
     h('span', { class: 'goal' }, r.goal),
     r.open > 0 && h('span', { class: 'badge' }, r.open),
     bar(Array.from({ length: r.progress.total }, (_, i) => (i < r.progress.done ? 'done' : 'pending'))),
     h('span', { class: 'meta' }, [!project && nameOf(r.project), r.status === 'cancelled' ? LABELS.run.cancelled : `${r.progress.done}/${r.progress.total}`, `${duration(at - ms(r.updatedAt))} trước`].filter(Boolean).join(' · ')));
     const flowItem = (f) => link(`flow:${f.id}`, { view: 'flows', flowId: f.id }, { 'aria-current': f.id === state.flowId ? 'page' : null },
       h('span', { class: 'goal' }, flowTitle(f)), h('span', { class: 'meta' }, `${f.versions.at(-1).steps.length} bước · sửa ${clock(f.versions.at(-1).at, at)}`));
-    const groups = view === 'runs'
+    const groups = view !== 'flows'
       ? groupRuns(runs).map((g) => ({ name: g.name, items: g.runs.map(item) }))
       : projects.map((p) => ({ name: p.name, items: flows.filter((f) => f.project === p.path).map(flowItem) })).filter((g) => g.items.length);
     return h('header', { key: 'side', class: state.menu ? 'side open' : 'side' },
@@ -648,8 +729,9 @@ function start() {
           h('select', { 'data-f': 'project', on: { change: (ev) => chooseProject(ev.target.value) } },
             h('option', { key: 'all', value: '' }, 'Tất cả dự án'),
             projects.map((p) => h('option', { key: p.path, value: p.path }, `${p.name}${p.open ? ` (${p.open} chờ bạn)` : ''}`))), icon('down')),
-        elsewhere > 0 && h('button', { key: 'elsewhere', class: 'elsewhere', 'data-f': 'elsewhere', on: { click: () => go({ project: null, view: 'runs', sel: null }) } },
+        elsewhere > 0 && h('button', { key: 'elsewhere', class: 'elsewhere', 'data-f': 'elsewhere', on: { click: () => go({ project: null, view: 'home' }) } },
           'Dự án khác chờ bạn', h('span', { class: 'badge' }, elsewhere)),
+        link('home', { view: 'home' }, { class: 'to-home', 'aria-current': view === 'home' ? 'page' : null }, icon('home'), 'Toàn cảnh'),
         h('div', { key: 'tabs', class: 'tabs' },
           link('tab:runs', { view: 'runs' }, { 'aria-current': view === 'runs' ? 'true' : null }, `Run ${runs.length}`),
           link('tab:flows', { view: 'flows' }, { 'aria-current': view === 'flows' ? 'true' : null }, `Flow ${flows.length}`)),
@@ -658,40 +740,42 @@ function start() {
 
   const proofTags = (kinds) => kinds.map((kind) => h('span', { key: kind, class: 'tag' }, icon(kind === 'image' ? 'image' : 'note'), LABELS.proof[kind]));
 
-  function proofBox(proof) {
+  function proofBox(run, proof) {
     const { steps, files, bare } = proof;
     if (!files && !bare.length) return null;
     const failed = failedCommands(proof);
     return h('section', { key: 'proof', class: 'proofs' },
       files > 0 && h('h4', { key: 'head' }, `Bằng chứng: ${files} file`),
       failed.length > 0 && h('p', { key: 'failed', class: 'warn' }, icon('alert'), h('span', null, `Lệnh còn lỗi: ${failed.join(', ')}`)),
-      steps.map(({ step, files: list }) => h('div', { key: step.id }, h('span', { class: 'from' }, step.title), fileList(list))),
+      steps.map(({ step, files: list }) => h('div', { key: step.id }, h('span', { class: 'from' }, step.title), fileList(run, list))),
       bare.length > 0 && (files
         ? h('p', { key: 'bare', class: 'bare' }, `Chỉ có lời agent: ${bare.join(', ')}`)
         : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `Không có file, chỉ có lời agent: ${bare.join(', ')}`))));
   }
 
-  function decisionCard(d, at) {
+  /** `far`: the card stands outside the page of its run, so it names the run. */
+  function decisionCard(run, d, at, far = false) {
     const mine = draft(d.id);
     const gone = d.status !== 'open';
     const off = Boolean(mine.sending || mine.sent);
     const length = noteLength(mine.text);
     const id = `note-${d.id}`;
     const send = (option) => ({ click: (ev) => answer(d, option, ev) });
-    const known = state.run.steps.some((s) => s.id === d.step);
+    const known = run.steps.some((s) => s.id === d.step);
     const permit = d.kind !== 'ask';
-    const proof = d.kind === 'gate' && known && proofBefore(state.run, d.step);
+    const proof = d.kind === 'gate' && known && proofBefore(run, d.step);
     // Approve stands out only when nothing speaks against it.
     const weak = proof && (failedCommands(proof).length > 0 || (proof.bare.length > 0 && !proof.files));
     return h('article', { key: d.id, class: 'decision', 'aria-labelledby': `q-${d.id}`, 'aria-busy': mine.sending ? 'true' : null },
       h('span', { key: 'icon', class: 'sign' }, icon(permit ? 'gate' : 'waiting')),
       h('p', { key: 'where', class: 'where' },
-        known ? h('button', { class: 'plain link', 'data-f': `where:${d.id}`, on: { click: () => openStep(d.step) } }, titleOf(d.step)) : h('span', null, d.step),
+        far && h('span', { key: 'run', class: 'from-run' }, !state.project && h('b', null, nameOf(projectOf(run))), link(`from:${d.id}`, { view: 'runs', sel: run.id }, null, run.goal)),
+        known ? h('button', { class: 'plain link', 'data-f': `where:${d.id}`, on: { click: () => openStep(d.step, run) } }, titleOf(d.step, run)) : h('span', null, d.step),
         d.try > 1 && h('span', { class: 'tag' }, `Lần ${d.try}`),
         !gone && h('span', { class: 'age' }, icon('clock'), `chờ ${duration(at - ms(d.askedAt))}`)),
       h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
       h('p', { key: 'why', class: 'why' }, d.why),
-      proof && proofBox(proof),
+      proof && proofBox(run, proof),
       gone
         ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
         : h('div', { key: 'options', class: permit ? 'options permit' : 'options' }, d.options.map((o, i) => h('button', {
@@ -788,7 +872,7 @@ function start() {
         }))),
         reopenReason(run, s) && fact('Bạn mở lại vì', reopenReason(run, s)),
         s.note && fact(s.status === 'done' ? 'Kết quả' : 'Ghi chú', s.note),
-        (s.evidence || filesOf(run, s).length > 0) && fact('Bằng chứng', s.evidence && evidence(s.evidence), fileList(filesOf(run, s))),
+        (s.evidence || filesOf(run, s).length > 0) && fact('Bằng chứng', s.evidence && evidence(s.evidence), fileList(run, filesOf(run, s))),
         s.reason && fact('Lý do', s.reason),
         s.actor && s.actor !== 'main' && fact('Người làm', s.actor),
         s.deps.length > 0 && fact('Cần xong trước', links(s.deps)),
@@ -806,7 +890,7 @@ function start() {
         h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', { 'data-e': ev.type },
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
-        t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run.files.filter((f) => f.step === id && f.try === t.try))),
+        t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run, run.files.filter((f) => f.step === id && f.try === t.try))),
       ])));
   }
 
@@ -883,14 +967,107 @@ function start() {
     return near;
   }
 
+  /** Decision cards of these runs, oldest first: open ones, and closed ones with a text not sent yet. Cards that just moved ignore clicks. */
+  function askedIn(runs, scope) {
+    const asked = runs.flatMap((run) => run.decisions.map((d) => ({ run, d })))
+      .filter(({ d }) => d.status === 'open' || (drafts.get(d.id)?.text.trim() && !drafts.get(d.id).sent))
+      .sort((a, b) => ms(a.d.askedAt) - ms(b.d.askedAt) || a.run.id.localeCompare(b.run.id) || number(a.d) - number(b.d));
+    const order = `${scope}|${asked.map(({ d }) => d.id)}`;
+    if (order !== shown) { if (shown.startsWith(`${scope}|`) && asked.length) calmUntil = Date.now() + 700; shown = order; }
+    return { asked, open: asked.filter(({ d }) => d.status === 'open').length };
+  }
+
+  const FEED_SHORT = 8;
+  const HOME_FEED_MAX = 100;
+  const LIVE_MS = 60000; // a sign of life in the last minute lights the dot
+  const CARD_AGENTS = 4;
+  const LANE_SHORT = 4;
+  const snapsInProject = () => inProject([...snaps.values()].filter((x) => x.run).map(({ run }) => ({ run, project: projectOf(run) }))).map((x) => x.run);
+
+  /** One run on the overview: where it is, who works on it, what is wrong. */
+  function runCard(run, lane, at) {
+    const idle = idleMinutes(run, at);
+    const steps = cardSteps(run);
+    const agents = steps.flatMap((s) => liveCards(run, s));
+    const facts = [!state.project && nameOf(projectOf(run)), flowText(run)?.name ?? run.kind];
+    return h('li', { key: run.id, class: 'card', 'data-lane': lane },
+      h('p', { class: 'facts' }, h('span', null, facts.filter(Boolean).join(' · ')),
+        lane !== 'done' && at - ms(run.updatedAt) < LIVE_MS && h('i', { key: 'beat', class: 'beat', title: 'Vừa hoạt động' })),
+      link(`card:${run.id}`, { view: 'runs', sel: run.id }, { class: 'goal' }, run.goal),
+      lane !== 'done' && bar(columns(run.steps).flat().map(stepState)),
+      idle !== null && h('p', { key: 'idle', class: 'quiet' }, `Có thể kẹt: ${steps.some((s) => s.status === 'failed') ? '' : 'không bước nào chạy, '}im ${duration(idle * MIN)}`),
+      steps.length > 0 && h('ul', { key: 'steps', class: 'now' }, steps.map((s) => {
+        const quiet = silentMinutes(run, s, at);
+        return h('li', { key: s.id },
+          h('button', { class: 'plain', 'data-f': `cardstep:${run.id}:${s.id}`, on: { click: () => openStep(s.id, run) } }, status(stepState(s), s.title), h('span', { class: 'sr' }, stepLabel(s))),
+          s.status === 'running' && !s.waiting && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt))),
+          quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `Có thể kẹt: im ${duration(quiet * MIN)}`),
+          s.status === 'failed' && s.reason && h('p', { key: 'reason', class: 'reason' }, s.reason));
+      })),
+      agents.length > 0 && h('ul', { key: 'agents', class: 'agents', 'aria-label': `${agents.length} agent` }, agents.slice(0, CARD_AGENTS).map((a) => h('li', { key: a.id },
+        h('b', null, a.name), h('span', { class: 'age' }, duration(at - ms(a.startedAt))),
+        h('span', { class: 'doing' }, a.doing ?? 'chưa báo đang làm gì')))),
+      agents.length > CARD_AGENTS && h('p', { key: 'more', class: 'hint' }, `+${agents.length - CARD_AGENTS} agent`),
+      h('p', { class: 'foot' }, `${run.progress.done}/${run.progress.total} bước · ${duration(spent(run, at))}`,
+        lane === 'done' && h('time', { key: 'end', datetime: finishedAt(run) }, clock(finishedAt(run), at))));
+  }
+
+  function homeView(at) {
+    const runs = snapsInProject();
+    const byLane = lanes(runs, at);
+    const { asked, open } = askedIn(runs, 'home');
+    const only = state.lane;
+    const pick = (id) => { Object.assign(state, { lane: state.lane === id ? null : id, feedAll: false }); render(); };
+    const shownLanes = LANES.filter(({ id }) => !only || id === only);
+    const lost = [...snaps.values()].filter((x) => !x.run).length;
+    return [
+      h('section', { key: 'goal', class: 'run' },
+        h('p', { class: 'crumb' }, icon('folder'), state.project ? nameOf(state.project) : 'Tất cả dự án'),
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Toàn cảnh')),
+      h('div', { key: 'tiles', class: 'tiles', role: 'group', 'aria-label': 'Lọc theo trạng thái' }, LANES.map(({ id, name }) => h('button', {
+        key: id, class: 'tile', 'data-lane': id, 'data-some': byLane.get(id).length > 0, 'data-f': `lane:${id}`, 'aria-pressed': String(only === id), on: { click: () => pick(id) },
+      }, h('b', null, byLane.get(id).length), h('span', null, name)))),
+      lost > 0 && h('p', { key: 'unread', class: 'error', role: 'status' }, `Không đọc được ${lost} run`),
+      asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
+        h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
+        h('div', { class: 'decisions' }, asked.map(({ run, d }) => decisionCard(run, d, at, true)))),
+      h('div', { key: 'board', class: only ? 'board one' : 'board' }, shownLanes.map(({ id, name }) => {
+        const all = byLane.get(id);
+        const list = only ? all : all.slice(0, LANE_SHORT);
+        return h('section', { key: id, class: all.length ? 'lane' : 'lane none', 'aria-label': name },
+          h('h2', null, name),
+          all.length > 0 ? h('ul', null, list.map((run) => runCard(run, id, at))) : only && h('p', { key: 'none', class: 'hint' }, 'Không có run nào'),
+          list.length < all.length && h('button', { key: 'more', class: 'plain more', 'data-f': `more:${id}`, on: { click: () => { pick(id); focusOn(`lane:${id}`); } } }, `Xem hết ${all.length}`));
+      })),
+      homeFeed(only ? byLane.get(only) : runs, at),
+    ];
+  }
+
+  function homeFeed(runs, at) {
+    const all = mergedFeed(runs, state.feedKind);
+    const list = all.slice(0, state.feedAll ? HOME_FEED_MAX : FEED_SHORT);
+    const kinds = { all: 'Tất cả', ask: 'Chốt', fail: 'Lỗi' };
+    return h('section', { key: 'feed', class: 'panel', 'aria-labelledby': 'feed' },
+      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Diễn biến'),
+        h('div', { class: 'tabs', role: 'group', 'aria-label': 'Lọc diễn biến' }, Object.entries(kinds).map(([kind, name]) => h('button', {
+          key: kind, class: 'plain', 'data-f': `kind:${kind}`, 'aria-pressed': String(state.feedKind === kind), on: { click: () => { Object.assign(state, { feedKind: kind, feedAll: false }); render(); } },
+        }, name)))),
+      all.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Chưa có gì'),
+      h('ol', { key: 'list', class: 'feed' }, list.map((ev) => h('li', { key: ev.key, 'data-e': ev.type },
+        h('i', { class: 'mark' }, icon(EVENT_ICONS[ev.type] ?? 'note')),
+        h('p', null, h('b', null, ev.label),
+          ev.step ? h('button', { class: 'plain link', 'data-f': `feed:${ev.key}`, on: { click: () => openStep(ev.step, ev.run) } }, ev.title) : ev.title && h('span', null, ev.title),
+          ev.text && h('span', { class: 'text' }, ev.text),
+          h('span', { class: 'of' }, !state.project && `${nameOf(projectOf(ev.run))} · `, link(`of:${ev.key}`, { view: 'runs', sel: ev.run.id }, null, ev.run.goal))),
+        h('time', { datetime: ev.at }, clock(ev.at, at))))),
+      all.length > FEED_SHORT && h('button', { key: 'more', class: 'plain more', 'data-f': 'feed', on: { click: () => { state.feedAll = !state.feedAll; render(); } } },
+        state.feedAll ? 'Thu gọn' : all.length > HOME_FEED_MAX ? `Xem ${HOME_FEED_MAX} dòng mới nhất` : `Xem hết ${all.length}`));
+  }
+
   function runView() {
     const { run } = state;
     const at = now();
-    const ids = new Set(openDecisions(run).map((d) => d.id));
-    const asked = run.decisions.filter((d) => ids.has(d.id) || (drafts.get(d.id)?.text.trim() && !drafts.get(d.id).sent))
-      .sort((a, b) => ms(a.askedAt) - ms(b.askedAt) || number(a) - number(b));
-    const order = `${run.id}|${asked.map((d) => d.id)}`;
-    if (order !== shown) { if (shown.startsWith(`${run.id}|`) && asked.length) calmUntil = Date.now() + 700; shown = order; }
+    const { asked, open } = askedIn([run], run.id);
     const near = neighbours();
     const why = cancelText(run);
     const flow = flowText(run);
@@ -898,7 +1075,7 @@ function start() {
     const cols = columns(run.steps);
     return [
       h('section', { key: 'goal', class: 'run' },
-        h('p', { class: 'crumb' }, icon('folder'), projectName(state.runs?.find((r) => r.id === run.id)?.project ?? run.flow?.project ?? run.cwd), h('span', { class: 'id' }, run.id)),
+        h('p', { class: 'crumb' }, icon('folder'), projectName(projectOf(run)), h('span', { class: 'id' }, run.id)),
         h('h1', { tabindex: '-1', 'data-f': 'goal' }, run.goal),
         h('p', { class: 'meta' },
           h('span', { class: 'pill', 'data-run': asked.length && run.status === 'active' ? 'waiting' : run.status }, asked.length && run.status === 'active' ? LABELS.waiting : LABELS.run[run.status]),
@@ -911,8 +1088,8 @@ function start() {
         flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
         why && h('p', { key: 'why', class: 'text reason' }, why)),
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
-        h('h2', { id: 'decide' }, 'Cần bạn chốt', ids.size > 1 && h('span', { class: 'badge' }, ids.size)),
-        h('div', { class: 'decisions' }, asked.map((d) => decisionCard(d, at)))),
+        h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
+        h('div', { class: 'decisions' }, asked.map(({ d }) => decisionCard(run, d, at)))),
       h('div', { key: 'work', class: panel ? 'work split' : 'work' },
         h('div', { key: 'body', class: 'body' },
           h('section', { class: 'panel', 'aria-labelledby': 'steps' },
@@ -929,7 +1106,6 @@ function start() {
     ];
   }
 
-  const FEED_SHORT = 8;
   function feedPanel(at) {
     const all = feed(state.run);
     const list = state.feedAll ? all : all.slice(0, FEED_SHORT);
@@ -948,23 +1124,26 @@ function start() {
   function render() {
     const active = document.activeElement;
     const key = active?.dataset?.f;
-    const { run } = state;
+    const onHome = state.view === 'home';
+    const run = onHome ? null : state.run;
     const runs = state.runs ?? [];
     const onFlows = state.view === 'flows' && state.runs !== null;
-    const empty = onFlows ? null : emptyText(state);
+    const empty = onFlows ? null : emptyText(onHome ? { ...state, runs: snapped ? state.runs : null, run: null, sel: null } : state);
     patch(app, [
       state.runs !== null && (runs.length > 0 || state.flows.length > 0) && sideBar(now()),
-      onFlows ? h('main', { key: `flow:${state.flowId}` }, flowView(now())) : h('main', { key: run?.id ?? 'main' },
+      onFlows ? h('main', { key: `flow:${state.flowId}` }, flowView(now())) : h('main', { key: onHome ? 'home' : run?.id ?? 'main' },
         state.error && empty === null && h('p', { key: 'error', class: 'error', role: 'alert' }, state.error),
         empty !== null && h('p', { key: 'empty', class: 'empty', role: 'status' }, empty),
-        run && runView()),
+        run && runView(),
+        onHome && empty === null && snapped && homeView(now())),
     ]);
     const picker = app.querySelector('.project select'); // its options are new after a patch
     if (picker && picker.value !== (state.project ?? '')) picker.value = state.project ?? '';
     if (key && document.activeElement !== active) focusOn(key);
-    if (focusNext && run && !openDecisions(run).some((d) => drafts.get(d.id)?.sent)) {
+    const open = (onHome ? snapsInProject() : run ? [run] : []).flatMap(openDecisions).sort((a, b) => ms(a.askedAt) - ms(b.askedAt));
+    if (focusNext && (onHome || run) && !open.some((d) => drafts.get(d.id)?.sent)) {
       focusNext = false;
-      focusOn(openDecisions(run)[0] ? `q:${openDecisions(run)[0].id}` : 'goal');
+      focusOn(open[0] ? `q:${open[0].id}` : 'goal');
     }
     const graph = app.querySelector('.graph');
     if (graph && placed !== graph) {
@@ -978,9 +1157,9 @@ function start() {
     countHidden();
     const title = pageTitle(runs, run);
     if (document.title !== title) document.title = title;
-    const open = totalOpen(runs);
-    setIcon(open);
-    const say = open ? `Cần bạn chốt: ${open}` : '';
+    const count = totalOpen(runs);
+    setIcon(count);
+    const say = count ? `Cần bạn chốt: ${count}` : '';
     if (say !== spoken) { spoken = say; $('say').textContent = say; }
   }
 
@@ -1010,7 +1189,7 @@ function start() {
 
   function drawEdges() {
     const svg = app.querySelector('.edges');
-    if (!svg || !state.run || getComputedStyle(svg).display === 'none') return;
+    if (!svg || !state.run || state.view !== 'runs' || getComputedStyle(svg).display === 'none') return;
     const base = svg.getBoundingClientRect();
     const cols = [...app.querySelectorAll('.col')].map((col) => [...col.querySelectorAll('.step')].map((el) => {
       const r = el.getBoundingClientRect();

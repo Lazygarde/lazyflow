@@ -209,8 +209,11 @@ test('the address holds project, run or flow, and reads back the same', () => {
   for (const state of [
     { project: null, sel: 'r7k2', view: 'runs', flowId: null }, { project: '/a/b c', sel: null, view: 'flows', flowId: 'f1' },
     { project: null, sel: null, view: 'flows', flowId: null }, { project: '/a', sel: null, view: 'runs', flowId: null },
+    { project: null, sel: null, view: 'home', flowId: null }, { project: '/a', sel: null, view: 'home', flowId: null },
   ]) assert.deepEqual(w.readUrl(w.pageUrl(state)), state);
   assert.equal(w.pageUrl({ project: null, sel: 'r7k2', view: 'runs' }), '?run=r7k2');
+  assert.equal(w.readUrl('').view, 'home');
+  assert.equal(w.pageUrl({ project: null, sel: 'r7k2', view: 'home' }), '?'); // the last run stays chosen, not in the address
 });
 
 test('flow numbers in words; the slowest step only with enough runs', () => {
@@ -228,4 +231,54 @@ test('a refusal needs a reason, and reopening names the steps that run again', (
   const permit = { kind: 'gate' };
   assert.deepEqual([w.needsReason(permit, 1, ' '), w.needsReason(permit, 1, 'x'), w.needsReason(permit, 0, ''), w.needsReason({ kind: 'ask' }, 1, '')], [true, false, false, false]);
   assert.deepEqual(w.rerunBy(parallel, 's1').map((s) => s.id), parallel.steps.filter((s) => s.id !== 's1' && s.status !== 'pending').map((s) => s.id));
+});
+
+test('overview: one lane per run; waiting beats stuck, silence counts with and without a running step', () => {
+  const quiet = { ...loop, steps: loop.steps.filter((s) => s.status !== 'failed') };
+  const seen = at(quiet) - 6 * 60000; // before the silence of `cache` reaches the limit
+  assert.deepEqual([w.laneOf(parallel, at(parallel)), w.laneOf(gate, at(gate) + 9e6), w.laneOf(loop, at(loop))], ['wait', 'wait', 'stuck']);
+  assert.deepEqual([w.laneOf(quiet, seen), w.laneOf(quiet, at(quiet))], ['run', 'stuck']);
+  const idle = { ...quiet, steps: quiet.steps.filter((s) => s.status !== 'running'), updatedAt: quiet.now };
+  assert.deepEqual([w.idleMinutes(idle, at(idle) + c.SILENT_MS - 1), w.idleMinutes(idle, at(idle) + c.SILENT_MS)], [null, 5]);
+  assert.equal(w.laneOf(idle, at(idle) + c.SILENT_MS), 'stuck');
+  assert.equal(w.idleMinutes(gate, at(gate) + 9e6), null);
+});
+
+test('overview: done counts on the day it finished, a cancelled run has no lane', () => {
+  const end = Date.parse(done.events.findLast((ev) => ev.type === 'finish').at);
+  const day = 86400000;
+  assert.equal(w.laneOf(done, end), 'done');
+  assert.equal(w.laneOf({ ...done, updatedAt: new Date(end + day).toISOString() }, end + day), null); // its flow was saved the day after
+  assert.equal(w.laneOf({ ...done, status: 'cancelled' }, end), null);
+  const item = (id, status, time) => ({ id, status, updatedAt: new Date(time).toISOString() });
+  assert.deepEqual(w.watchedRuns([item('a', 'active', end - 9 * day), item('b', 'done', end), item('c', 'done', end - day)], end).map((r) => r.id), ['a', 'b']);
+});
+
+test('overview: every run is in one lane at most, and a working run keeps its place', () => {
+  const a = { ...parallel, id: 'ra00', decisions: [], createdAt: '2026-01-01T00:00:00Z' };
+  const b = { ...a, id: 'rb00', createdAt: '2026-01-02T00:00:00Z' };
+  const time = at(parallel);
+  const order = (...list) => w.lanes(list, time).get('run').map((r) => r.id);
+  assert.deepEqual(order(a, b), ['rb00', 'ra00']);
+  assert.deepEqual(order({ ...a, updatedAt: '2027-01-01T00:00:00Z' }, b), ['rb00', 'ra00']);
+  const all = [parallel, loop, gate, done, a, b];
+  assert.equal([...w.lanes(all, time).values()].flat().length, all.filter((r) => w.laneOf(r, time)).length);
+  assert.deepEqual([...w.lanes([], time).keys()], w.LANES.map((l) => l.id));
+});
+
+test('overview: a card names the steps at work, else the next ones', () => {
+  assert.deepEqual(w.cardSteps(parallel).map((s) => s.id), ['s2', 's3', 's4'].filter((id) => ['running', 'waiting'].includes(w.stepState(step(parallel, id)))));
+  assert.deepEqual(w.cardSteps(done), []);
+  const next = { status: 'active', steps: [{ id: 'a', status: 'done' }, { id: 'b', status: 'pending', ready: true }, { id: 'c', status: 'pending' }] };
+  assert.deepEqual(w.cardSteps(next).map((s) => s.id), ['b']);
+});
+
+test('overview feed: all runs, newest first, keys unique, filtered by kind', () => {
+  const rows = w.mergedFeed([parallel, loop, gate, done]);
+  assert.equal(rows.length, [parallel, loop, gate, done].reduce((n, r) => n + r.events.length, 0));
+  assert.equal(new Set(rows.map((r) => r.key)).size, rows.length);
+  assert.ok(rows.every((r, i) => i === 0 || Date.parse(rows[i - 1].at) >= Date.parse(r.at)));
+  assert.ok(w.mergedFeed([gate], 'ask').every((r) => ['ask', 'gate', 'stale', 'answer', 'reopen'].includes(r.type)));
+  assert.deepEqual([...new Set(w.mergedFeed([loop, gate], 'fail').map((r) => r.type))], ['fail']);
+  for (const types of Object.values(w.FEED_KINDS)) for (const type of types ?? []) assert.ok(c.EVENT_TYPES.includes(type), type);
 });

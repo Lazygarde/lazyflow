@@ -23,7 +23,7 @@ wf ui
 2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
 3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại, app đang mở cũng vậy: thoát app trước.
 
-4. Cột trái: menu chọn dự án, tab **Run** và **Flow**. Dự án khác đang chờ bạn thì vẫn báo.
+4. Mở trang là **Toàn cảnh**: mọi run của mọi dự án theo cột Chờ bạn, Đang chạy, Kẹt / lỗi, Xong hôm nay, duyệt được ngay. Cột trái: chọn dự án, tab **Run** và **Flow**.
 
 Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
 
