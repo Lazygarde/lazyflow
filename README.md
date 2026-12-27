@@ -22,6 +22,8 @@ wf ui
 2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
 3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại.
 
+4. Cột trái: menu chọn dự án, tab **Run** và **Flow**. Dự án khác đang chờ bạn thì vẫn báo.
+
 Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
 
 ## Chốt
@@ -29,12 +31,14 @@ Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đ�
 Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên trang.
 - Agent hỏi: chọn một phương án, hoặc viết câu trả lời khác.
 - Cổng duyệt: agent không bắt đầu được bước đó khi bạn chưa duyệt. Bước có tên chứa prod, release, migrate, xoá... luôn là cổng.
-- Từ chối thì ghi lý do vào **Dặn thêm**: agent phải sửa rồi xin lại.
+- Từ chối thì phải ghi lý do vào **Dặn thêm**: agent sửa rồi xin lại.
+- Bước đã xong mà chưa ưng: bấm vào bước, **Mở lại bước này**, ghi lý do. Các bước sau chạy lại. Run đã đóng cũng mở lại được.
 - Không có hạn giờ, không tự duyệt.
 
 ## Bằng chứng
 
 Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xem ngay trên trang và cạnh nút Duyệt.
+- Bước có thể đòi đúng loại: **Log lệnh**, **Ảnh chụp**. Thiếu loại nào thì chưa đóng được, trang ghi rõ còn thiếu gì.
 - `wf ghi`: agent chạy lệnh qua `wf run`, tool tự lưu output, mã thoát, commit.
 - `agent nộp`: ảnh, log agent đưa lên. Yếu hơn; file có từ trước khi bước bắt đầu thì bị đánh dấu.
 - File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Log có thể chứa khoá: tool không tự che.
@@ -44,6 +48,7 @@ Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xe
 
 Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent lấy flow ra, chỉnh theo việc mới; xong việc thì giữ nguyên hoặc cải thiện thành bản mới.
 - Trang hiện `Flow release v3 → v4` và lý do. Bấm vào để xem từng bản, **Quay lại v3** nếu không ưng.
+- Tab **Flow**: flow của mọi dự án, bước nào chậm, bước nào hay phải làm lại, đã dùng cho run nào.
 - Cổng duyệt trong flow: agent không tự bỏ được.
 - `wf flow`: xem ở terminal. Các worktree của một repo dùng chung flow.
 

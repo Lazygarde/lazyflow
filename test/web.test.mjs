@@ -177,7 +177,7 @@ test('flow: the line under the goal and what changed between versions', () => {
   assert.deepEqual(text({ base: 3, saved: null, why: null }), { name: 'Flow release v3', change: null });
   assert.deepEqual(text({ base: null, saved: 1, why: 'Bản đầu' }), { name: 'Flow release v1', change: 'v1: Bản đầu' });
   assert.deepEqual(text({ base: 3, saved: 4, why: 'Thêm kiểm' }), { name: 'Flow release v3 → v4', change: 'v4: Thêm kiểm' });
-  const s = (id, title, over) => ({ id, title, deps: [], gate: false, accept: null, ...over });
+  const s = (id, title, over) => ({ id, title, deps: [], gate: false, accept: null, proof: [], ...over });
   assert.deepEqual(w.flowChanges(null, { steps: [s('a', 'A')] }), []);
   assert.deepEqual(w.flowChanges({ steps: [s('a', 'A'), s('b', 'B', { gate: true })] }, { steps: [s('a', 'A2', { accept: 'xanh' }), s('c', 'C')] }),
     ['Thêm: C', 'Bỏ: B', 'Đổi: A → A2', 'Đạt khi (A2): xanh']);
@@ -198,4 +198,34 @@ test('staleText: only for a waiting gate whose last request went stale', () => {
   assert.equal(w.staleText(run, { ...s, waiting: true }), null);
   assert.equal(w.staleText({ events: [...run.events, ev('gate')] }, s), null);
   assert.equal(w.staleText(run, { ...s, status: 'running' }), null);
+});
+
+test('projects: from runs and flows, same names told apart, with what waits', () => {
+  const list = w.projectList([{ project: '/a/shop', open: 1 }, { project: '/a/shop', open: 1 }, { project: '/b/app', open: 0 }], [{ project: '/c/app' }]);
+  assert.deepEqual(list, [{ path: '/b/app', name: 'b/app', open: 0 }, { path: '/c/app', name: 'c/app', open: 0 }, { path: '/a/shop', name: 'shop', open: 2 }]);
+});
+
+test('the address holds project, run or flow, and reads back the same', () => {
+  for (const state of [
+    { project: null, sel: 'r7k2', view: 'runs', flowId: null }, { project: '/a/b c', sel: null, view: 'flows', flowId: 'f1' },
+    { project: null, sel: null, view: 'flows', flowId: null }, { project: '/a', sel: null, view: 'runs', flowId: null },
+  ]) assert.deepEqual(w.readUrl(w.pageUrl(state)), state);
+  assert.equal(w.pageUrl({ project: null, sel: 'r7k2', view: 'runs' }), '?run=r7k2');
+});
+
+test('flow numbers in words; the slowest step only with enough runs', () => {
+  const s = (id, workMs, over) => ({ id, n: 1, workMs, waitMs: null, redo: 0, refused: 0, skipped: 0, ...over });
+  assert.equal(w.statText(s('a', 240000, { waitMs: 7200000, redo: 1, refused: 2, skipped: 1 }), 3), 'làm 4 phút · chờ bạn 2 giờ · làm lại 1/3 lần · bị từ chối 2/3 lần · bỏ qua 1/3 lần');
+  assert.equal(w.statText(s('a', null), 3), null);
+  assert.equal(w.statText(s('a', 1), 0), null);
+  const steps = [s('a', 60000), s('b', 90000), s('c', null)];
+  assert.equal(w.slowestStep({ used: 3, steps: [s('a', 1), s('b', 9)] }), null);
+  assert.equal(w.slowestStep({ used: 3, steps }), 'b');
+  assert.equal(w.slowestStep({ used: 2, steps }), null);
+});
+
+test('a refusal needs a reason, and reopening names the steps that run again', () => {
+  const permit = { kind: 'gate' };
+  assert.deepEqual([w.needsReason(permit, 1, ' '), w.needsReason(permit, 1, 'x'), w.needsReason(permit, 0, ''), w.needsReason({ kind: 'ask' }, 1, '')], [true, false, false, false]);
+  assert.deepEqual(w.rerunBy(parallel, 's1').map((s) => s.id), parallel.steps.filter((s) => s.id !== 's1' && s.status !== 'pending').map((s) => s.id));
 });
