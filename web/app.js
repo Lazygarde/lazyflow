@@ -130,8 +130,22 @@ export const LANES = Object.freeze([
   Object.freeze({ id: 'stuck', name: 'Kẹt / lỗi' }), Object.freeze({ id: 'done', name: 'Xong hôm nay' }),
 ]);
 
-/** List items whose snapshot the overview needs: every active run, and what closed today. */
-export const watchedRuns = (runs, at) => runs.filter((r) => r.status === 'active' || sameDay(r.updatedAt, at));
+/** List items whose snapshot the overview needs: every active run, what closed today, and what changed since the last visit (ms, or null). */
+export const watchedRuns = (runs, at, since = null) => runs.filter((r) => r.status === 'active' || sameDay(r.updatedAt, at) || (since !== null && ms(r.updatedAt) > since));
+
+export const AWAY_MS = 300000; // a shorter absence is still the same visit
+/** The visit at the time `at`: {since: end of the visit before or null, left: last time the page was seen}. `stored` = the one before, or null. */
+export const visit = (stored, at) => ({ since: stored && at - stored.left >= AWAY_MS ? stored.left : stored?.since ?? null, left: at });
+
+/** What the owner missed since the time `since`: {done: runs, failed: [{run, step}], asked: number}. By the time of each event, so old news never comes back. */
+export function missed(runs, since) {
+  const after = (iso) => since !== null && ms(iso) > since;
+  return {
+    done: runs.filter((run) => run.status === 'done' && after(finishedAt(run))),
+    failed: runs.flatMap((run) => (run.status === 'active' ? run.steps : []).filter((s) => s.status === 'failed' && after(s.endedAt)).map((step) => ({ run, step }))),
+    asked: runs.flatMap(openDecisions).filter((d) => after(d.askedAt)).length,
+  };
+}
 
 /** Minutes since anything happened in an active run where no step runs and nothing is asked, or null: its agent may have stopped. */
 export function idleMinutes(run, at) {
@@ -436,6 +450,7 @@ function start() {
     runs: null, run: null, got: 0, ...readUrl(location.search), // project null = all; view: home | runs | flows
     lane: null, feedKind: 'all', // overview: lane on its own, kind of events
     flows: [], stats: null, flowOpen: false, flowError: null, flowBusy: false, // stats = {id, ...} of the flow on screen; flowOpen = panel beside a run
+    visit: { since: null, left: 0 }, copied: null, // copied = {key, text, ok} of the last copy button
     step: null, hover: null, menu: false, feedAll: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
   };
   const snaps = new Map(); // run id -> {run, got}: what the overview shows; null `run` = could not be read
@@ -465,7 +480,7 @@ function start() {
   let retry = null;
   /** Snapshots for the overview. A run that cannot be read is left out, the others still show. */
   async function loadSnaps(runs, force) {
-    const wanted = watchedRuns(runs, Date.now());
+    const wanted = watchedRuns(runs, Date.now(), state.visit.since);
     await Promise.all(wanted.filter((r) => force || !(snaps.get(r.id)?.seq >= r.seq)).map(async (r) => {
       try {
         const run = await get(`/api/runs/${encodeURIComponent(r.id)}`);
@@ -1105,6 +1120,7 @@ function start() {
       h('section', { key: 'goal', class: 'run' },
         h('p', { class: 'crumb' }, icon('folder'), state.project ? nameOf(state.project) : 'Tất cả dự án'),
         h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Toàn cảnh')),
+      newsLine(runs, at),
       h('div', { key: 'tiles', class: 'tiles', role: 'group', 'aria-label': 'Lọc theo trạng thái' }, LANES.map(({ id, name }) => h('button', {
         key: id, class: 'tile', 'data-lane': id, 'data-some': byLane.get(id).length > 0, 'data-f': `lane:${id}`, 'aria-pressed': String(only === id), on: { click: () => pick(id) },
       }, h('b', null, byLane.get(id).length), h('span', null, name)))),
@@ -1122,6 +1138,36 @@ function start() {
       })),
       homeFeed(only ? byLane.get(only) : runs, at),
     ];
+  }
+
+  const VISIT = 'stepgate.visit';
+  /** Called while the page can be seen. A gap between two calls is an absence, also when the computer slept. */
+  function seen(reset = false) {
+    if (document.hidden) return;
+    const before = state.visit.since;
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(VISIT)); } catch { /* no storage: nothing to compare with */ }
+    state.visit = visit(Number.isFinite(stored?.left) ? stored : null, Date.now());
+    if (reset) state.visit.since = Date.now();
+    try { localStorage.setItem(VISIT, JSON.stringify(state.visit)); } catch { /* same */ }
+    if (state.visit.since !== before) refresh();
+  }
+
+  const NEWS_MAX = 5;
+  /** One line on what happened while the owner was away, with links. */
+  function newsLine(runs, at) {
+    const { since } = state.visit;
+    const { done, failed, asked } = missed(runs, since);
+    const counts = [done.length && `${done.length} xong`, failed.length && `${failed.length} lỗi`, asked && `${asked} chờ bạn`].filter(Boolean);
+    if (!counts.length) return null;
+    const links = [
+      ...failed.map(({ run, step }) => link(`news:${run.id}:${step.id}`, { view: 'runs', sel: run.id }, { 'data-s': 'failed' }, `${run.goal}: ${step.title}`)),
+      ...done.map((run) => link(`news:${run.id}`, { view: 'runs', sel: run.id }, { 'data-s': 'done' }, run.goal)),
+    ];
+    return h('section', { key: 'news', class: 'news', 'aria-label': 'Từ lần trước bạn xem' },
+      h('p', null, h('span', null, `Từ lần trước bạn xem, ${duration(at - since)} trước: `), h('b', null, counts.join(', '))),
+      closeButton('news-close', () => { seen(true); render(); focusOn('goal'); }),
+      links.length > 0 && h('ul', null, links.slice(0, NEWS_MAX).map((x) => h('li', { key: x.props.key }, x)), links.length > NEWS_MAX && h('li', { key: 'more', class: 'hint' }, `và ${links.length - NEWS_MAX} việc khác`)));
   }
 
   function homeFeed(runs, at) {
@@ -1313,13 +1359,14 @@ function start() {
   document.addEventListener('click', (ev) => {
     if (state.menu && !ev.composedPath().some((el) => el.classList?.contains('side'))) { state.menu = false; render(); }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { seen(); refresh(true); } });
   // Chrome may keep a page that was left, with its stream: six of those and no request to this host gets through.
   window.addEventListener('pagehide', () => source.close());
   window.addEventListener('pageshow', (ev) => { if (ev.persisted) connect(); });
   window.addEventListener('popstate', () => go(readUrl(location.search), false));
-  setInterval(render, 5000);
+  setInterval(() => { seen(); render(); }, 5000);
   setTimeout(render, 300); // a slow first load says so instead of staying empty
+  seen();
   connect();
   refresh();
 }

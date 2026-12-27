@@ -129,6 +129,13 @@ main { padding: 26px 32px 56px; max-width: 1560px; }
 .title-bar .tabs button { padding: 2px 11px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--soft); }
 .title-bar .tabs [aria-pressed=true] { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
 
+.news { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow); padding: 9px 44px 10px 14px; margin-bottom: 14px; }
+.news p { color: var(--soft); }
+.news b { color: var(--text); font-weight: 650; }
+.news .x { position: absolute; top: 8px; right: 14px; }
+.news ul { display: flex; flex-wrap: wrap; gap: 3px 18px; margin-top: 4px; font-size: 13.5px; }
+.news a { color: var(--ok); text-underline-offset: 3px; text-decoration-color: var(--edge); }
+.news a[data-s=failed] { color: var(--bad); }
 /* `relative`: above the link that covers a card */
 .nudge { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .nudge .second { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; font-size: 13px; }

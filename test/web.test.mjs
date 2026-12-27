@@ -288,6 +288,30 @@ test('the message for an idle agent: only for a stuck run or a step sent back', 
   assert.match(w.nudgeText(idle, Date.parse(idle.updatedAt) + 12 * 60000), /không bước nào chạy, im 12 phút/);
 });
 
+test('since the last visit: a short absence is the same visit, a long one starts a new one', () => {
+  assert.deepEqual(w.visit(null, 1000), { since: null, left: 1000 });
+  const first = w.visit({ since: null, left: 1000 }, 1000 + w.AWAY_MS - 1);
+  assert.deepEqual(first, { since: null, left: 1000 + w.AWAY_MS - 1 });
+  const back = w.visit(first, first.left + w.AWAY_MS);
+  assert.equal(back.since, first.left);
+  assert.equal(w.visit(back, back.left + 5000).since, first.left, 'a reload keeps the line');
+});
+
+test('what the owner missed: by the time of the event, nothing without a last visit', () => {
+  const end = Date.parse(done.events.findLast((ev) => ev.type === 'finish').at);
+  const later = { ...done, updatedAt: new Date(end + 9e6).toISOString() }; // its flow was saved later
+  const failed = loop.steps.find((s) => s.status === 'failed');
+  const all = [later, loop, parallel, gate];
+  const old = w.missed(all, 0);
+  assert.deepEqual([old.done.map((r) => r.id), old.failed.map((x) => x.step.id), old.asked], [[done.id], [failed.id], parallel.open + gate.open]);
+  assert.deepEqual(w.missed([later], end).done, []);
+  assert.deepEqual(w.missed([loop], Date.parse(failed.endedAt)).failed, []);
+  assert.deepEqual(w.missed(all, null), { done: [], failed: [], asked: 0 });
+  const yesterday = { id: 'a', status: 'done', updatedAt: '2026-01-01T10:00:00.000Z' };
+  assert.equal(w.watchedRuns([yesterday], Date.parse('2026-01-03T10:00:00.000Z')).length, 0);
+  assert.equal(w.watchedRuns([yesterday], Date.parse('2026-01-03T10:00:00.000Z'), Date.parse('2026-01-01T09:00:00.000Z')).length, 1);
+});
+
 test('overview feed: all runs, newest first, keys unique, filtered by kind', () => {
   const rows = w.mergedFeed([parallel, loop, gate, done]);
   assert.equal(rows.length, [parallel, loop, gate, done].reduce((n, r) => n + r.events.length, 0));
