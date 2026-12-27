@@ -32,6 +32,9 @@ export const LIMITS = Object.freeze({
   agentName: 24,
   doing: 60,
   ownerNote: 200,
+  rule: 120,
+  memoTitle: 40,
+  memo: 300,
 });
 // checkText field -> where the value lives in the schema.
 export const FIELD_PATHS = Object.freeze({
@@ -43,12 +46,15 @@ export const FIELD_PATHS = Object.freeze({
   reason: ['step.reason'],
   evidence: ['step.evidence'],
   question: ['decision.q'],
-  why: ['decision.why', 'flow.versions[].why'],
+  why: ['decision.why', 'flow.versions[].why', 'project.proposals[].why'],
   optionLabel: ['decision.options[].label'],
   optionEffect: ['decision.options[].effect'],
   agentName: ['agent.name', 'step.actor'],
   doing: ['agent.doing'],
-  ownerNote: ['decision.answer.note'],
+  ownerNote: ['decision.answer.note', 'project.proposals[].note'],
+  rule: ['project.rules[].rules[].text', 'project.proposals[].text'],
+  memoTitle: ['project.memos[].title'],
+  memo: ['project.memos[].text'],
 });
 export const COUNTS = Object.freeze({
   steps: Object.freeze({ min: 1, max: 20 }),
@@ -58,6 +64,11 @@ export const COUNTS = Object.freeze({
 export const MAX_FREE_TRIES = 3; // `retry` that would create try 4 or more needs the owner
 export const EVENTS_MAX = 500; // per run, oldest dropped
 export const FLOW_VERSIONS_MAX = 50; // per flow, oldest dropped
+export const RULES_MAX = 12; // per project: a longer list is not followed
+export const PROPOSALS_OPEN_MAX = 5; // waiting for the owner, per project
+export const PROPOSALS_KEPT = 50; // closed ones
+export const MEMOS_MAX = 40; // live ones per project
+export const MEMO_DAYS = 14; // a memo nobody opens is gone after this
 export const REQUESTS_MAX = 200; // remembered request ids per run
 export const CLOSED_RUNS_MAX = 50; // closed runs in GET /api/runs
 export const BODY_MAX = 262144; // bytes
@@ -91,6 +102,7 @@ export const EVENT_TYPES = Object.freeze([
 export const COMMANDS = Object.freeze([
   'new', 'plan', 'take', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'agent', 'ask', 'finish', 'cancel', 'flow',
 ]);
+export const PROJECT_COMMANDS = Object.freeze(['rule', 'memo']); // about a project, not one run
 export const HOOK_COMMANDS = Object.freeze(['agent', 'touch', 'delivered']); // what handleHook may return
 export const AGENT_ACTIONS = Object.freeze(['start', 'doing', 'done', 'fail']); // wf agent, /api/cmd
 export const HOOK_AGENT_ACTIONS = Object.freeze(['start', 'link', 'doing', 'done', 'fail', 'lost']); // handleHook only
@@ -148,7 +160,7 @@ export const FLOW_DETAIL_RE = /(?<![\p{L}\p{N}.])(?:v\d+(?:\.\d+)+|v\d{2,}|\d+\.
 // Agent tool description: "[r7k2/s3.2] Tên ngắn" -> group 1 = ref, group 2 = agent name.
 export const AGENT_REF_RE = /^\[([^\]\s]+)\]\s*(.*)$/u;
 // One plain wf command that only reports: never blocked by the Bash guard. `wf run` is not one, it runs what follows.
-export const WF_ONLY_RE = /^[ \t]*wf[ \t]+(?:new|plan|take|start|note|done|fail|skip|retry|agent|ask|wait|status|brief|finish|cancel|flow|ui|guide)(?:[ \t][^;&|`$<>()\n\r]*)?$/;
+export const WF_ONLY_RE = /^[ \t]*wf[ \t]+(?:new|plan|take|start|note|done|fail|skip|retry|agent|ask|wait|status|brief|finish|cancel|flow|rule|memo|ui|guide)(?:[ \t][^;&|`$<>()\n\r]*)?$/;
 
 export const EXIT = Object.freeze({ ok: 0, rule: 2, waiting: 3, server: 4 });
 
@@ -206,6 +218,15 @@ export const ERRORS = Object.freeze({
   E_FLOW_SAME: e(2, 409, '{kind}: giống hệt v{n}, dùng wf finish {run} --keep'),
   E_FLOW_DETAIL: e(2, 400, '{field}: "{what}" là chi tiết của một việc, viết chung cho mọi lần'),
   E_FLOW_END: e(2, 409, '{run}: chốt flow {kind} rồi mới đóng'),
+  E_NO_RULE: e(2, 404, '{rule}: không có luật này, xem wf rule'),
+  E_RULE_SAME: e(2, 409, '{rule}: đã có luật y vậy'),
+  E_RULE_FULL: e(2, 409, 'đã đủ {max} luật: đề xuất đổi hoặc bỏ một luật cũ'),
+  E_RULE_WAIT: e(2, 409, '{count} đề xuất đang chờ chủ: đợi chốt rồi đề xuất tiếp'),
+  E_RULE_REFUSED: e(2, 409, '{proposal}: chủ đã từ chối đề xuất y vậy ({note})'),
+  E_NO_PROPOSAL: e(2, 404, '{proposal}: không có đề xuất này, hoặc đã chốt'),
+  E_NO_MEMO: e(2, 404, '{memo}: không có ghi nhớ này, xem wf memo'),
+  E_MEMO_FULL: e(2, 409, 'đã đủ {max} ghi nhớ: gộp lại, hoặc bỏ mục hết đúng bằng wf memo drop'),
+  E_SECRET: e(2, 400, '{field}: có khoá hoặc mật khẩu, viết lại không có nó'),
   // hooks and install
   E_AGENT_REF: e(2, 409, 'mô tả agent phải là "[{ref}] Tên ngắn"'),
   E_AGENT_NAME: e(2, 409, '{ref}: đang có agent "{agent}", đặt tên khác'),

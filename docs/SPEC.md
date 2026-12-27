@@ -3,7 +3,7 @@
 An AI agent writes its own workflow for a job. Code makes it follow that workflow. The owner watches live on a local page and makes the decisions.
 Top priority: every text is very short, complete, with exact keywords. Code, comments, docs: English. UI and agent-facing messages: Vietnamese with full diacritics.
 
-`src/contract.mjs` holds every constant, limit, regex, label and error message named here in `CAPS` or `code()`. Import them, never copy them. If this file and contract.mjs disagree on a value, contract.mjs wins. Flows (the saved workflow per kind of job): `docs/FLOWS.md`. Evidence files, `wf run`: `docs/EVIDENCE.md`.
+`src/contract.mjs` holds every constant, limit, regex, label and error message named here in `CAPS` or `code()`. Import them, never copy them. If this file and contract.mjs disagree on a value, contract.mjs wins. Flows (the saved workflow per kind of job): `docs/FLOWS.md`. Evidence files, `wf run`: `docs/EVIDENCE.md`. Rules and memos of a project: `docs/PROJECT.md`.
 Stack: macOS, Node >= 24, ESM, no dependencies, no build step.
 
 ## 1. Parts and owners
@@ -22,7 +22,7 @@ Functions that cross borders (exact names, all named exports):
 // A, src/server.mjs. port 0 = any free port. Tests of B and C may use it with a temporary home.
 startServer({ home, port }) -> Promise<{ url, port, close(): Promise<void> }>
 // C, src/hook-server.mjs. Pure and synchronous: no clock, no I/O. Section 8.
-handleHook({ mode, payload, pattern, step, active, flows, mem, now }) -> { commands, reply, mem }
+handleHook({ mode, payload, pattern, step, active, flows, known, mem, now }) -> { commands, reply, mem }
 // C, src/hook-client.mjs. Never throws, always resolves to exit code 0. mode: 'event' | 'guard'.
 runHook({ mode, stdin, stdout, env }) -> Promise<0>
 // C, src/install.mjs. project: absolute path. Prints by itself, resolves to an exit code, throws WfError.
@@ -104,7 +104,7 @@ Decision: `q` = `permitQuestion(kind, title, try + 1)`, `why` = the agent text, 
 
 ## 5. Storage (A)
 
-- `WF_HOME`, default `~/.stepgate` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `files/<run>/<file>`, `server.lock`, `server.log`.
+- `WF_HOME`, default `~/.stepgate` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `projects/<id>.json`, `files/<run>/<file>`, `server.lock`, `server.log`.
 - Run file: `{ v: PROTOCOL, run, meta: { requests: [{id, body}], gateIds: [stepId], removedIds: [stepId], delivered: [decisionId], gateStates?, stale? } }`. `meta` never leaves the server. `delivered` = answers the agent has received.
 - Write: temp file in `runs/`, fsync, rename, then reply and SSE. A failed write changes nothing in memory (`E_INTERNAL`).
 - Request ids: an accepted write stores `{id, body}` (body = the HTTP reply, exit 3 replies too), last `REQUESTS_MAX` per run. The same id again returns the stored body. Looked up across all runs, so a resent `new` makes no second run. Rejected commands and exit 3 replies without a write are not stored.
@@ -171,7 +171,7 @@ Exit codes `EXIT`: 0 ok, 2 rule or input, 3 waiting for the owner, 4 server. Res
 | `wf ask <ref>` `{q, why, options, rec}` | `đã hỏi r7k2-d1` / `chạy: wf wait r7k2-d1`; exit 0 |
 | `wf wait <decision> [--max S]` | answered, exit 0: `r7k2-d1 chủ chọn 0: <label>` / `dặn: <note>`; note only: `r7k2-d1 chủ trả lời: <note>`; `--max` over, exit 3: `r7k2-d1 chưa chốt`; void, exit 2: `E_VOID`, or `E_STALE` when the code changed |
 | `wf status [run]` | `r7k2 active 2/7 rev 1: <goal>`, one line per step `s2.1 running "<title>"` (`ready` and `waiting` replace `pending`; `failed` adds the reason), then `chờ chốt: r7k2-d1 <q>`. No run: this session's active runs, else first line of every active run, else `chưa có run nào` |
-| `wf brief <ref> [--as N]` | `Việc: <ref> <title>` / `Đạt khi: <accept>` / `Mục tiêu: <goal>` / `Đã có s1: <note> (<evidence>)` per dep / `Đã chốt: <q> <answer>` per answered ask of the step and its deps / an order to do this step only, until it is finished, then the `wf agent start, doing, done`, `wf note` and `wf ask` calls with the full ref and the name (`<tên>` without `--as`), `LIMITS` of `doing` and `note`. A worker never calls `wf done`: the one who started the step checks and closes it |
+| `wf brief <ref> [--as N]` | `Việc: <ref> <title>` / `Đạt khi: <accept>` / `Mục tiêu: <goal>` / `Đã có s1: <note> (<evidence>)` per dep / `Đã chốt: <q> <answer>` per answered ask of the step and its deps / rules and memo titles of the project / an order to do this step only, until it is finished, then the `wf agent start, doing, done`, `wf note` and `wf ask` calls with the full ref and the name (`<tên>` without `--as`), `LIMITS` of `doing` and `note`. A worker never calls `wf done`: the one who started the step checks and closes it |
 | `wf finish <run> [--keep \| --no-flow T]`, `wf cancel <run> --reason T` | `r7k2 xong`, `r7k2 đã huỷ` |
 | `wf ui [run]`, `wf serve`, `wf stop`, `wf guide` | opens and prints the url; runs in the foreground; SIGTERM to the `/health` pid; `guideText()` |
 | `wf install\|uninstall [--agent claude\|antigravity] [--project dir] [--yes]` | section 9. Default dir: the current one |
@@ -203,7 +203,7 @@ Trimmed payload (missing = null): `{session_id, cwd, hook_event_name, source, to
 
 | Event | Behaviour |
 |---|---|
-| SessionStart | `additionalContext`: at most 3 rule lines (a prompt with `wf brief` = worker: no `wf new`, no `wf take`; `wf guide` for agents without the Skill tool), one line per session run (`status` first line), the flows of the project, then `r7k2-d1 chủ chọn: ...` for each answered, not delivered decision, with a `delivered` command. No session run: a rule line that names `wf take <run>` and one line for each active run with the same `cwd`, without its answers. `source` `resume`: running cards of session runs with a `toolUseId` become lost |
+| SessionStart | `additionalContext`: at most 3 rule lines (a prompt with `wf brief` = worker: no `wf new`, no `wf take`; `wf guide` for agents without the Skill tool), one line per session run (`status` first line), the flows, rules and memo titles of the project, then `r7k2-d1 chủ chọn: ...` for each answered, not delivered decision, with a `delivered` command. No session run: a rule line that names `wf take <run>` and one line for each active run with the same `cwd`, without its answers. `source` `resume`: running cards of session runs with a `toolUseId` become lost |
 | PreToolUse Agent | `description` must match `AGENT_REF_RE`. Ref: an active run, current try (missing = current), step running. Name: `checkText('agentName')`, not used by a running card of that try (`E_AGENT_NAME`). Good: `agent start`, `kind` = `clip(subagent_type or 'general-purpose')`. No valid ref: deny (`E_AGENT_REF`, its `ref` = first running step of the session runs, else first ready one, else `<run>/<bước>`) only when a session run exists. Valid ref but wrong step, try or name: always deny with its own code |
 | PreToolUse, other tool with `agent_id` | `doing` = `clip("<tool> <short target>")` on that card (a command without its leading `cd` and `wf` calls, of `wf run` the inner command; a pure `wf` call keeps the old text), when the text changed or `updatedAt` is older than `SIGNAL_MS`. Unknown id: into `held`, and `touch` the running steps that have a running card with `toolUseId` but no `agentId` |
 | PostToolUse Agent | `status` `async_launched`: `link`, then apply what `held` has (`doing`; `stopped`: `done`). `completed`: `link` and `done`. Other status: `link` when `agentId` exists |

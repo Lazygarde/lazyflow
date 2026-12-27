@@ -30,6 +30,10 @@ const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, ch�
   wf finish <run> [--keep | --no-flow T]   giữ nguyên flow, hoặc không lưu
   wf flow [loại]                           flow của dự án này
   wf flow save <run> [-f file]             JSON {why, steps, base}: lưu flow cho lần sau
+  wf rule                                  luật của dự án này, chủ đã duyệt
+  wf rule add <run> "T" --why T            đề xuất luật; change <run> <id> "T" và drop <run> <id> cũng vậy
+  wf memo [id]                             ghi nhớ của các phiên trước
+  wf memo add <run> "tên" "T"              ghi cho phiên sau; trùng tên thì thay. Bỏ: wf memo drop <run> <id>
   wf cancel <run> --reason T
   wf ui [run] | wf serve | wf stop | wf guide
   wf install|uninstall [--agent claude|antigravity] [--project dir] [--yes]
@@ -56,6 +60,8 @@ const CALLS = {
   brief: { pos: [1, 1], opts: { '--as': false } },
   finish: { pos: [1, 1], opts: { '--no-flow': false }, flags: ['--keep'] },
   flow: { pos: [0, 2], opts: { '-f': false } },
+  rule: { pos: [0, 4], opts: { '--why': false } },
+  memo: { pos: [0, 4] },
   cancel: { pos: [1, 1], opts: { '--reason': true } },
   ui: { pos: [0, 1] },
   serve: { pos: [0, 0] },
@@ -149,6 +155,18 @@ const COMMAND_ARGS = {
     return { run, keep: opts['--keep'], noFlow: opts['--no-flow'] };
   },
   flow: async (call) => { const { why, steps, base } = await readJson(call); return { run: call.pos[1], why, steps, base }; },
+  rule: ({ pos: [action, run, ...rest], opts }) => {
+    if (action === undefined) return {};
+    const [rule, text] = action === 'add' ? [undefined, ...rest] : rest;
+    if (rest.length !== { add: 1, change: 2, drop: 1 }[action] || opts['--why'] === undefined) throw usage(`wf rule ${clip(action, 20)}`);
+    return { action, run, rule, text, why: opts['--why'] };
+  },
+  memo: ({ pos: [action, run, ...rest] }) => {
+    if (action === undefined) return {};
+    if (run === undefined) return { action: 'read', memo: action };
+    if (rest.length !== { add: 2, drop: 1 }[action]) throw usage(`wf memo ${clip(action, 20)}`);
+    return action === 'add' ? { action, run, title: rest[0], text: rest[1] } : { action, run, memo: rest[0] };
+  },
   cancel: ({ pos: [run], opts }) => ({ run, reason: opts['--reason'] }),
 };
 
@@ -195,8 +213,10 @@ const LOCAL = {
   async brief(call) {
     const [ref] = call.pos;
     const { run } = parseRef(ref);
-    const reply = await (await connect(env)).get(runPath(run));
-    const lines = reply.status === 200 ? briefLines(reply.body, ref, call.opts['--as']) : [];
+    const client = await connect(env);
+    const reply = await client.get(runPath(run));
+    const known = reply.status === 200 ? (await client.get(`/api/projects?run=${run}`)).body.lines : [];
+    const lines = reply.status === 200 ? briefLines(reply.body, ref, call.opts['--as'], known) : [];
     return show(call, reply, () => lines);
   },
   async run(call) {

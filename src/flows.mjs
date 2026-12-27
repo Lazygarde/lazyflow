@@ -136,6 +136,7 @@ function verdictError(run, version, flow) {
         `Việc không lặp lại: wf finish ${run.id} --no-flow "lý do"`,
       ]),
       'steps viết cho mọi việc cùng loại: giữ id, bỏ tên lỗi, phiên bản, commit của việc này.',
+      `Đúng cho mọi loại việc: wf rule add ${run.id} "luật" --why "..." (chủ duyệt). Sự thật tốn công mới biết: wf memo add ${run.id} "tên" "nội dung".`,
     ],
   });
 }

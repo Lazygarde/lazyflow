@@ -23,7 +23,7 @@ wf ui
 2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
 3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại, app đang mở cũng vậy: thoát app trước.
 
-4. Mở trang là **Toàn cảnh**: mọi run của mọi dự án theo cột Chờ bạn, Đang chạy, Kẹt / lỗi, Xong hôm nay, duyệt được ngay. Vắng quá 5 phút thì có dòng **Từ lần trước bạn xem**: việc nào xong, lỗi, chờ bạn. Cột trái: chọn dự án, tab **Run** và **Flow**.
+4. Mở trang là **Toàn cảnh**: mọi run của mọi dự án theo cột Chờ bạn, Đang chạy, Kẹt / lỗi, Xong hôm nay, duyệt được ngay. Vắng quá 5 phút thì có dòng **Từ lần trước bạn xem**: việc nào xong, lỗi, chờ bạn. Cột trái: chọn dự án, tab **Run**, **Flow** và **Luật**.
 
 Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
 
@@ -62,7 +62,8 @@ Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent l
 - Trang hiện `Flow release v3 → v4` và lý do. Bấm vào để xem từng bản, **Quay lại v3** nếu không ưng.
 - Tab **Flow**: flow của mọi dự án, bước nào chậm, bước nào hay phải làm lại, đã dùng cho run nào.
 - Cổng duyệt trong flow: agent không tự bỏ được.
-- `wf flow`: xem ở terminal. Các worktree của một repo dùng chung flow.
+- `wf flow`: xem ở terminal. Các worktree của một repo dùng chung flow, luật và ghi nhớ.
+- Tab **Luật**: agent đề xuất luật cho dự án, bạn duyệt mới có hiệu lực (không có thông báo), hoặc tự thêm, sửa, bỏ. **Ghi nhớ** agent tự ghi cho phiên sau; 14 ngày không ai mở thì hết hạn.
 
 ## Guard: chặn lệnh Bash
 

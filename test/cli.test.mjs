@@ -383,6 +383,26 @@ test('a network sandbox gives E_SANDBOX and starts nothing', { skip: process.pla
   assert.ok(!existsSync(w.home));
 });
 
+test('rule and memo: propose, list, read, and what new and brief say', async () => {
+  const w = await world();
+  await w.ok(['rule'], ['chưa có luật nào']);
+  await w.ok(['memo'], ['chưa có ghi nhớ nào']);
+  const steps = [{ id: 'a', title: 'Đọc' }];
+  const r = await w.create({ goal: 'Việc', kind: 'x', steps });
+  await w.ok(['rule', 'add', r, 'Chạy test trước khi commit', '--why', 'Lần này commit hỏng'], ['đã đề xuất p1 thêm: Chạy test trước khi commit. Chủ duyệt mới có hiệu lực, cứ làm tiếp việc của bạn']);
+  await w.ok(['rule'], ['chờ chủ duyệt p1 thêm: Chạy test trước khi commit']);
+  await w.ok(['memo', 'add', r, 'Cổng dev', 'Dev chạy ở cổng 3001'], ['đã nhớ m2 Cổng dev']);
+  await w.ok(['memo'], ['m2 Cổng dev']);
+  assert.match((await w.wf(['memo', 'm2'])).out, /^Cổng dev: Dev chạy ở cổng 3001\nghi lúc /);
+  await w.wf(['start', `${r}/a`]);
+  const brief = (await w.wf(['brief', `${r}/a`])).out;
+  assert.ok(brief.includes('m2 Cổng dev') && !brief.includes('Chạy test trước')); // not approved: not told
+  for (const args of [['rule', 'add', r, 'x'], ['rule', 'add', r, '--why', 'x'], ['rule', 'x', r, 'y', '--why', 'z'], ['rule', 'add'], ['memo', 'add', r, 'x'], ['memo', 'x', r]]) {
+    assert.match((await w.wf(args)).err, /^E_USAGE /, args.join(' '));
+  }
+  await w.ok(['memo', 'drop', r, 'm2'], ['đã bỏ m2']);
+});
+
 test('flow: list, show, save and the verdict of finish', async () => {
   const w = await world();
   const steps = [{ id: 'a', title: 'Dựng bản mới', accept: 'Mở được app' }, { id: 'g', title: 'Đưa lên cửa hàng', deps: ['a'], gate: true }];
@@ -399,6 +419,7 @@ test('flow: list, show, save and the verdict of finish', async () => {
     `E_FLOW_END ${r}: chốt flow release rồi mới đóng`, 'Lần này không có gì khác.',
     `Lưu cho lần sau: wf flow save ${r} -f <file>, JSON {why, steps}`, `Việc không lặp lại: wf finish ${r} --no-flow "lý do"`,
     'steps viết cho mọi việc cùng loại: giữ id, bỏ tên lỗi, phiên bản, commit của việc này.',
+    `Đúng cho mọi loại việc: wf rule add ${r} "luật" --why "..." (chủ duyệt). Sự thật tốn công mới biết: wf memo add ${r} "tên" "nội dung".`,
   ]);
   await w.ok(['flow', 'save', r], ['đã lưu flow release v1: Bản đầu', `đóng run: wf finish ${r}`], { input: { steps } });
   await w.ok(['finish', r], [`${r} xong`]);

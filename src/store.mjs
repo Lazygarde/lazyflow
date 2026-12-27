@@ -19,7 +19,7 @@ export const logPath = (home) => join(home, 'server.log');
 
 /** Creates the folders when missing. Returns the real path. */
 export function makeHome(path) {
-  for (const dir of ['runs', 'flows']) mkdirSync(join(path, dir), { recursive: true, mode: 0o700 });
+  for (const dir of ['runs', 'flows', 'projects']) mkdirSync(join(path, dir), { recursive: true, mode: 0o700 });
   return realpathSync(path);
 }
 
@@ -50,7 +50,7 @@ function readEntry(file, id) {
   return entry;
 }
 
-const FLOW_FILE_RE = /^([0-9a-f]{12})\.json$/;
+const SHELF_FILE_RE = /^([0-9a-f]{12})\.json$/;
 function readFlow(file, id) {
   const flow = JSON.parse(readFileSync(file, 'utf8'));
   if (flow.v !== PROTOCOL) throw new Error(`v ${flow.v}, need ${PROTOCOL}`);
@@ -62,21 +62,45 @@ function readFlow(file, id) {
   return flow;
 }
 
-/** onWrite(run) and onFlow(flow) are called after every stored write. */
-export function openStore({ home, log, onWrite, onFlow = () => {} }) {
+function readProject(file, id) {
+  const project = JSON.parse(readFileSync(file, 'utf8'));
+  if (project.v !== PROTOCOL) throw new Error(`v ${project.v}, need ${PROTOCOL}`);
+  if (project.id !== id) throw new Error('id is not the file name');
+  if (typeof project.project !== 'string' || !Number.isInteger(project.next) || ![project.rules, project.proposals, project.memos].every(Array.isArray)) throw new Error('broken project');
+  return project;
+}
+
+/** Files of one folder, by id, all in memory. */
+function openShelf(dir, read, log, onWrite) {
+  const items = new Map();
+  for (const name of readdirSync(dir)) {
+    const [, id] = SHELF_FILE_RE.exec(name) ?? [];
+    if (!id) continue;
+    try { items.set(id, read(join(dir, name), id)); } catch (err) { log(`skipped ${basename(dir)}/${name}: ${err.message}`); }
+  }
+  return {
+    get: (id) => items.get(id),
+    all: () => [...items.values()],
+    /** Only inside a job. Never overwrites a file that could not be read. */
+    async commit(item) {
+      const file = join(dir, `${item.id}.json`);
+      if (!items.has(item.id) && existsSync(file)) throw new Error(`unreadable file ${file}`);
+      await writeAtomic(file, JSON.stringify(item));
+      items.set(item.id, item);
+      onWrite(item);
+    },
+  };
+}
+
+/** onWrite(run), onFlow(flow) and onProject(project) are called after every stored write. */
+export function openStore({ home, log, onWrite, onFlow = () => {}, onProject = () => {} }) {
   const dir = join(home, 'runs');
   const fileOf = (id) => join(dir, `${id}.json`);
   const entries = new Map();
   const requests = new Map(); // request id -> HTTP reply body
-  const flowDir = join(home, 'flows');
-  const flows = new Map();
+  const flows = openShelf(join(home, 'flows'), readFlow, log, onFlow);
+  const projects = openShelf(join(home, 'projects'), readProject, log, onProject);
   let tail = Promise.resolve();
-
-  for (const name of readdirSync(flowDir)) {
-    const [, id] = FLOW_FILE_RE.exec(name) ?? [];
-    if (!id) continue;
-    try { flows.set(id, readFlow(join(flowDir, name), id)); } catch (err) { log(`skipped flow ${name}: ${err.message}`); }
-  }
 
   for (const name of readdirSync(dir)) {
     const id = name.slice(0, -'.json'.length);
@@ -93,17 +117,13 @@ export function openStore({ home, log, onWrite, onFlow = () => {} }) {
   return {
     get: (id) => entries.get(id),
     all: () => [...entries.values()],
-    flow: (id) => flows.get(id),
+    flow: flows.get,
     /** Flows of one project, or all; by kind. */
-    flows: (project = null) => [...flows.values()].filter((f) => project === null || f.project === project).sort((a, b) => a.kind.localeCompare(b.kind, 'vi')),
-    /** Only inside a job. Never overwrites a file that could not be read. */
-    async commitFlow(flow) {
-      const file = join(flowDir, `${flow.id}.json`);
-      if (!flows.has(flow.id) && existsSync(file)) throw new Error(`unreadable flow file ${file}`);
-      await writeAtomic(file, JSON.stringify(flow));
-      flows.set(flow.id, flow);
-      onFlow(flow);
-    },
+    flows: (project = null) => flows.all().filter((f) => project === null || f.project === project).sort((a, b) => a.kind.localeCompare(b.kind, 'vi')),
+    commitFlow: flows.commit,
+    project: projects.get,
+    projects: projects.all,
+    commitProject: projects.commit,
     /** Reply body of an earlier write with this request id. */
     replyOf: (id) => requests.get(id),
     /** Jobs run one after the other; a failed job does not stop the next one. */

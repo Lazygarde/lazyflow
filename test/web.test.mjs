@@ -207,9 +207,9 @@ test('projects: from runs and flows, same names told apart, with what waits', ()
 
 test('the address holds project, run or flow, and reads back the same', () => {
   for (const state of [
-    { project: null, sel: 'r7k2', view: 'runs', flowId: null }, { project: '/a/b c', sel: null, view: 'flows', flowId: 'f1' },
-    { project: null, sel: null, view: 'flows', flowId: null }, { project: '/a', sel: null, view: 'runs', flowId: null },
-    { project: null, sel: null, view: 'home', flowId: null }, { project: '/a', sel: null, view: 'home', flowId: null },
+    { project: null, sel: 'r7k2', view: 'runs', flowId: null, book: null }, { project: '/a/b c', sel: null, view: 'flows', flowId: 'f1', book: null },
+    { project: null, sel: null, view: 'flows', flowId: null, book: null }, { project: '/a', sel: null, view: 'runs', flowId: null, book: null },
+    { project: null, sel: null, view: 'home', flowId: null, book: null }, { project: '/a', sel: null, view: 'home', flowId: null, book: null },
   ]) assert.deepEqual(w.readUrl(w.pageUrl(state)), state);
   assert.equal(w.pageUrl({ project: null, sel: 'r7k2', view: 'runs' }), '?run=r7k2');
   assert.equal(w.readUrl('').view, 'home');

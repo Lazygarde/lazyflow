@@ -218,9 +218,9 @@ test('runs.json lists the same runs, newest first', () => {
   assert.deepEqual(list.runs, want);
 });
 
-test('SPEC.md stays within 250 lines; it, FLOWS.md or EVIDENCE.md names every error code', () => {
+test('SPEC.md stays within 250 lines; it or another doc names every error code', () => {
   const spec = readFileSync(at('../docs/SPEC.md'), 'utf8');
-  const flows = ['FLOWS', 'EVIDENCE', 'ANTIGRAVITY'].map((name) => readFileSync(at(`../docs/${name}.md`), 'utf8')).join();
+  const flows = ['FLOWS', 'EVIDENCE', 'PROJECT', 'ANTIGRAVITY'].map((name) => readFileSync(at(`../docs/${name}.md`), 'utf8')).join();
   assert.ok(spec.trimEnd().split('\n').length <= 250);
   for (const code of Object.keys(c.ERRORS)) assert.ok((spec + flows).includes(code), `${code} is not in the docs`);
 });

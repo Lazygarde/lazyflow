@@ -92,7 +92,7 @@ function answerLine(d) {
   return `${text} (${d.q})`;
 }
 
-export function handleHook({ mode, payload, pattern, step: gateName = null, active, flows = [], mem, now }) {
+export function handleHook({ mode, payload, pattern, step: gateName = null, active, flows = [], known = [], mem, now }) {
   const p = payload ?? {};
   const runs = active.map((a) => a.run);
   const mine = p.session_id ? runs.filter((r) => r.session === p.session_id) : [];
@@ -185,6 +185,7 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
       const shown = own ? mine : runs.filter((r) => p.cwd && r.cwd === p.cwd);
       const lines = [...RULES];
       if (flows.length) lines.push(ruleFlows(flows));
+      lines.push(...known);
       if (shown.length) lines.push(own ? RULE_MINE : RULE_OTHER, ...shown.map(statusLine));
       for (const { run, delivered } of active) {
         if (!mine.includes(run)) continue;

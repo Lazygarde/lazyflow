@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, FILE_MAX, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
-  WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
+  PROJECT_COMMANDS, WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
 } from './contract.mjs';
 import { addFile, answerDecision, attachDiff, checkSavable, createRun, gateState, linkFlow, reopenStep, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
 import { diffFile, dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf } from './evidence.mjs';
 import { currentOf, finishFlow, flowId, flowName, flowStats, pickFlow, revertFlow, saveFlow } from './flows.mjs';
 import { changedSince, diffSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
+import { dropMemo, emptyProject, memoLines, ownerAct, projectId, projectLines, projectView, proposeRule, proposedLine, readMemo, ruleLines, saveMemo } from './projects.mjs';
 import { hideInArgs } from './secrets.mjs';
 import { logPath, makeHome, openStore, writeAtomic } from './store.mjs';
 
@@ -157,6 +158,10 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     for (const res of streams) res.write(`data: ${JSON.stringify({ flow: flow.id, n: currentOf(flow).n })}\n\n`);
   }
 
+  function onProject(project) {
+    for (const res of streams) res.write(`data: ${JSON.stringify({ project: project.id })}\n\n`);
+  }
+
   const entryOf = (id) => {
     const entry = typeof id === 'string' ? store.get(id) : undefined;
     if (!entry) throw new WfError('E_NO_RUN', { run: clip(id, 40) || '(trống)' });
@@ -226,9 +231,65 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     }
   }
 
+  const projectFile = (path) => store.project(projectId(path)) ?? emptyProject(path);
+  const projectOfRun = async ({ run }) => run.flow?.project ?? projectAt(run.cwd);
+
+  /** `wf rule`, `wf memo`. A change names the run it was learned in; the same call twice changes nothing more. */
+  async function projectCommand(cmd, args, cwd) {
+    if (args === null || typeof args !== 'object') throw new WfError('E_TYPE', { field: 'args', need: '{...}' });
+    const { action = null } = args;
+    const change = !(action === null || (cmd === 'memo' && action === 'read'));
+    const path = change ? await projectOfRun(entryOf(args.run)) : typeof cwd === 'string' && cwd ? await projectAt(cwd) : null;
+    if (path === null) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
+    return store.enqueue(async () => {
+      const at = now();
+      const old = projectFile(path);
+      let lines;
+      let next = old;
+      let data = {};
+      if (action === null) lines = cmd === 'rule' ? ruleLines(old) : memoLines(old, at);
+      else if (cmd === 'rule') {
+        const { project, proposal } = proposeRule(old, args, at);
+        [next, lines, data] = [project, [proposedLine(proposal)], { proposal: proposal.id }];
+      } else if (action === 'read') {
+        const { project, memo } = readMemo(old, args.memo, at);
+        [next, lines, data] = [project, [`${memo.title}: ${memo.text}`, `ghi lúc ${memo.at.slice(0, 10)}, run ${memo.run}`], { memo }];
+      } else if (action === 'add') {
+        const { project, memo } = saveMemo(old, args, at);
+        [next, lines, data] = [project, [`đã nhớ ${memo.id} ${memo.title}`], { memo }];
+      } else if (action === 'drop') [next, lines] = [dropMemo(old, args.memo), [`đã bỏ ${args.memo}`]];
+      else throw new WfError('E_CMD', { what: `memo ${clip(action, 20)}` });
+      if (next !== old) await store.commitProject(next);
+      return { ok: true, exit: 0, lines, data: { project: path, ...data } };
+    });
+  }
+
+  /** From the page only, like an answer. The project must be one that exists here. */
+  async function actOnProject({ id, project, ...args }) {
+    requestId(id);
+    nullOr(project, 'string', 'project', 'chữ');
+    const known = store.project(projectId(project ?? '')) || store.flows(project).length > 0
+      || (await Promise.all(store.all().map(projectOfRun))).includes(project);
+    if (!project || !known) throw new WfError('E_TYPE', { field: 'project', need: 'dự án đã có run' });
+    return store.enqueue(async () => {
+      const next = ownerAct(projectFile(project), args, now());
+      await store.commitProject(next);
+      return { ok: true, data: { project: projectView(next) } };
+    });
+  }
+
+  async function listProjects(query) {
+    const [run, cwd] = [query.get('run'), query.get('cwd')];
+    const path = run ? await projectOfRun(entryOf(run)) : cwd ? await projectAt(cwd) : null;
+    const at = now();
+    if (path === null) return { now: at, projects: store.projects().map(projectView) };
+    return { now: at, projects: [projectView(projectFile(path))], lines: projectLines(projectFile(path), at) };
+  }
+
   async function command({ id, cmd, args: given, session, cwd }) {
     requestId(id);
     const args = hideInArgs(given);
+    if (PROJECT_COMMANDS.includes(cmd)) return projectCommand(cmd, args, cwd);
     nullOr(session, 'string', 'session', 'chữ');
     const code = await codeFor(cmd, args, cwd);
     return store.enqueue(async () => {
@@ -240,6 +301,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
         if (typeof args.kind === 'string' && typeof cwd === 'string' && cwd) {
           const project = await projectOf(cwd);
           ctx.flow = pickFlow({ project, flows: store.flows(project), kind: args.kind, flow: args.flow, steps: args.steps });
+          ctx.project = projectLines(projectFile(project), ctx.now);
         }
         const { entry, body } = createRun(store.newRunId(), args, ctx);
         await store.commit(entry, { id, body });
@@ -389,8 +451,9 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     const project = payload.hook_event_name === 'SessionStart' && typeof payload.cwd === 'string' && payload.cwd ? await projectOf(payload.cwd) : null;
     return store.enqueue(async () => {
       const flows = project === null ? [] : store.flows(project).map(flowName);
+      const known = project === null ? [] : projectLines(projectFile(project), now());
       const active = store.all().filter((e) => e.run.status === 'active').map((e) => ({ run: e.run, delivered: e.meta.delivered }));
-      const result = handleHook({ mode, payload, pattern: pattern ?? null, step: step ?? null, active, flows, mem: hookMemory, now: now() });
+      const result = handleHook({ mode, payload, pattern: pattern ?? null, step: step ?? null, active, flows, known, mem: hookMemory, now: now() });
       await applyHookCommands(result.commands);
       hookMemory = result.mem;
       return { ok: true, reply: result.reply };
@@ -494,6 +557,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
         const cwd = query.get('cwd');
         return sendJson(res, 200, { now: now(), flows: store.flows(cwd ? await projectOf(cwd) : null) });
       }
+      if (path === '/api/projects') return sendJson(res, 200, await listProjects(query));
       if (path === '/api/events') return openStream(res);
       if (path === '/favicon.ico') return res.writeHead(204).end();
       if (STATIC.has(path)) return sendStatic(res, path);
@@ -527,14 +591,16 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     }
     const reverted = part(/^\/api\/flows\/([^/]+)\/revert$/);
     const reopened = part(/^\/api\/runs\/([^/]+)\/reopen$/);
-    if (req.method !== 'POST' || !(decision || reverted || reopened || path === '/api/cmd' || path === '/api/hook')) throw unknown();
+    const act = path === '/api/projects';
+    if (req.method !== 'POST' || !(decision || reverted || reopened || act || path === '/api/cmd' || path === '/api/hook')) throw unknown();
     const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     if (type !== 'application/json' || req.headers[HEADER.toLowerCase()] !== '1') throw new WfError('E_HEADER');
-    if ((decision || reverted || reopened) && origin === undefined) throw new WfError('E_OWNER');
+    if ((decision || reverted || reopened || act) && origin === undefined) throw new WfError('E_OWNER');
     const body = await readBody(req);
     if (decision) return sendJson(res, 200, await answer(decision, body));
     if (reverted) return sendJson(res, 200, await revert(reverted, body));
     if (reopened) return sendJson(res, 200, await reopen(reopened, body));
+    if (act) return sendJson(res, 200, await actOnProject(body));
     return sendJson(res, 200, await (path === '/api/cmd' ? command(body) : hook(body)));
   }
 
@@ -582,7 +648,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
   }
 
   try {
-    store = openStore({ home, log, onWrite, onFlow });
+    store = openStore({ home, log, onWrite, onFlow, onProject });
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(wanted, HOST, () => {

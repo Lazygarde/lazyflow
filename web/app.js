@@ -1,6 +1,6 @@
 // stepgate page. Pure functions first (tested in Node), the DOM only below start().
 import {
-  APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, reopenReason,
+  APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, MEMO_DAYS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, reopenReason,
 } from '../src/contract.mjs';
 
 const MIN = 60000;
@@ -114,7 +114,7 @@ export const spent = (run, now) => {
 
 export const projectName = (cwd) => cwd?.split('/').filter(Boolean).at(-1) ?? '';
 
-/** Everything with a run or a flow, by name: [{path, name, open}]. Two folders with one name also show their parent. */
+/** Everything with a run or a flow (or rules), by name: [{path, name, open}]. Two folders with one name also show their parent. */
 export function projectList(runs, flows) {
   const paths = [...new Set([...runs, ...flows].map((x) => x.project))];
   const names = paths.map(projectName);
@@ -197,16 +197,17 @@ export const mergedFeed = (runs, kind = 'all') => runs
   .filter((ev) => !FEED_KINDS[kind] || FEED_KINDS[kind].includes(ev.type))
   .sort((a, b) => ms(b.at) - ms(a.at)); // stable: events of one write keep their order
 
-/** Address of a view: nothing = the overview; `run` or `flow` '' = that list without a choice yet. */
-export function pageUrl({ project, sel, view, flowId }) {
+/** Address of a view: nothing = the overview; `run`, `flow` or `rules` '' = that list without a choice yet. */
+export function pageUrl({ project, sel, view, flowId, book }) {
   const query = new URLSearchParams();
   if (project) query.set('project', project);
-  if (view === 'flows') query.set('flow', flowId ?? ''); else if (view === 'runs') query.set('run', sel ?? '');
+  if (view === 'rules') query.set('rules', book ?? ''); else if (view === 'flows') query.set('flow', flowId ?? ''); else if (view === 'runs') query.set('run', sel ?? '');
   return `?${query}`;
 }
 export function readUrl(search) {
   const query = new URLSearchParams(search);
-  return { project: query.get('project') || null, sel: query.get('run') || null, view: query.has('flow') ? 'flows' : query.has('run') ? 'runs' : 'home', flowId: query.get('flow') || null };
+  const view = query.has('rules') ? 'rules' : query.has('flow') ? 'flows' : query.has('run') ? 'runs' : 'home';
+  return { project: query.get('project') || null, sel: query.get('run') || null, view, flowId: query.get('flow') || null, book: query.get('rules') || null };
 }
 
 export const STATS_MIN = 3; // runs before one step is called the slowest
@@ -354,6 +355,20 @@ export function flowChanges(old, next) {
   ];
 }
 
+/** Rules added, dropped and changed between two versions, in words. */
+export function ruleChanges(old, next) {
+  const before = new Map((old?.rules ?? []).map((r) => [r.id, r.text]));
+  const after = new Set(next.rules.map((r) => r.id));
+  return [
+    ...next.rules.filter((r) => !before.has(r.id)).map((r) => `Thêm: ${r.text}`),
+    ...[...before].filter(([id]) => !after.has(id)).map(([, text]) => `Bỏ: ${text}`),
+    ...next.rules.filter((r) => before.has(r.id) && before.get(r.id) !== r.text).map((r) => `Đổi: ${before.get(r.id)} → ${r.text}`),
+  ];
+}
+/** Rule proposals that wait for the owner, oldest first: [{book, x}]. `books` = projects with their rules and memos. */
+export const openProposals = (books) => books.flatMap((book) => book.proposals.filter((x) => x.status === 'open').map((x) => ({ book, x })))
+  .sort((a, b) => ms(a.x.at) - ms(b.x.at));
+
 /**
  * SVG path from the right side of box `from` to the left side of box `to`. `cols` = boxes {id,x,y,w,h} per layer.
  * Columns in between are crossed through a gap between cards, so a line never hides behind an unrelated step.
@@ -392,6 +407,7 @@ const ICONS = Object.freeze({
   alert: 'M8 2.5l6 10.8H2zM8 6.6v3M8 11.4v.01', back: 'M3 6h6.5a3.5 3.5 0 0 1 0 7H6M3 6l3-3M3 6l3 3', note: 'M3 4.5h10M3 8h10M3 11.5h6',
   image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6v.01',
   home: 'M2.5 2.5h4.6v4.6H2.5zM8.9 2.5h4.6v4.6H8.9zM2.5 8.9h4.6v4.6H2.5zM8.9 8.9h4.6v4.6H8.9z',
+  rule: 'M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2.5',
   flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', copy: 'M5.5 5.5h8v8h-8zM3.5 10.5h-1v-8h8v1', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
 });
 export const EVENT_ICONS = Object.freeze({
@@ -447,8 +463,9 @@ function start() {
   const $ = (id) => document.getElementById(id);
   const app = $('app');
   const state = {
-    runs: null, run: null, got: 0, ...readUrl(location.search), // project null = all; view: home | runs | flows
+    runs: null, run: null, got: 0, ...readUrl(location.search), // project null = all; view: home | runs | flows | rules
     lane: null, feedKind: 'all', // overview: lane on its own, kind of events
+    books: [], bookBusy: false, bookError: null, // books = rules and memos per project; state.book = path of the one on screen
     flows: [], stats: null, flowOpen: false, flowError: null, flowBusy: false, // stats = {id, ...} of the flow on screen; flowOpen = panel beside a run
     visit: { since: null, left: 0 }, copied: null, // copied = {key, text, ok} of the last copy button
     step: null, hover: null, menu: false, feedAll: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
@@ -527,9 +544,10 @@ function start() {
   function connect() {
     source = new EventSource('/api/events');
     const slow = setTimeout(() => { state.lost = true; render(); }, 1500);
-    source.onopen = () => { clearTimeout(slow); state.lost = false; refresh(true); loadFlows(); };
+    source.onopen = () => { clearTimeout(slow); state.lost = false; refresh(true); loadFlows(); loadBooks(); };
     source.onmessage = (ev) => {
-      const { run, seq, flow } = JSON.parse(ev.data);
+      const { run, seq, flow, project } = JSON.parse(ev.data);
+      if (project) { loadBooks(); return; }
       if (flow) { loadFlows(); return; }
       const known = Math.max(state.runs?.find((r) => r.id === run)?.seq ?? 0, state.run?.id === run ? state.run.seq : 0);
       if (seq > known) refresh();
@@ -547,8 +565,9 @@ function start() {
   /** Every change of what is on screen goes through here: `to` = {project?, sel?, view?, flowId?}. */
   function go(to, push = true) {
     const before = pageUrl(state);
-    Object.assign(state, to, { menu: false, flowOpen: false, step: null, hover: null, feedAll: false, error: null, flowError: null });
-    if (state.view === 'flows') state.flowId ??= inProject(state.flows)[0]?.id ?? null;
+    Object.assign(state, to, { menu: false, flowOpen: false, step: null, hover: null, feedAll: false, error: null, flowError: null, bookError: null });
+    if (state.view === 'rules') state.book ??= firstBook();
+    else if (state.view === 'flows') state.flowId ??= inProject(state.flows)[0]?.id ?? null;
     else if (state.view === 'runs') state.sel ??= pickRun(inProject(state.runs ?? []));
     if (push && pageUrl(state) !== before) window.history.pushState(null, '', pageUrl(state));
     if (state.run?.id !== state.sel) state.run = null;
@@ -564,7 +583,7 @@ function start() {
     const none = project && !state.runs.some((r) => r.project === project);
     go({
       project: project || null, view: none && state.view === 'runs' ? 'flows' : state.view,
-      sel: stays(state.runs, state.sel) ? state.sel : null, flowId: stays(state.flows, state.flowId) ? state.flowId : null,
+      sel: stays(state.runs, state.sel) ? state.sel : null, flowId: stays(state.flows, state.flowId) ? state.flowId : null, book: project || null,
     });
     focusOn('project');
   }
@@ -572,6 +591,15 @@ function start() {
   async function loadFlows() {
     try { state.flows = (await get('/api/flows')).flows; } catch { return; } // the next open or change asks again
     if (state.view === 'flows') { state.flowId ??= inProject(state.flows)[0]?.id ?? null; loadStats(); }
+    render();
+  }
+  const allProjects = () => projectList(state.runs ?? [], [...state.flows, ...state.books]);
+  const bookOf = (path) => state.books.find((b) => b.project === path) ?? { project: path, rules: [], proposals: [], memos: [] };
+  /** The project whose rules are shown first: the chosen one, one that waits for the owner, any. */
+  const firstBook = () => state.project ?? openProposals(state.books)[0]?.book.project ?? allProjects()[0]?.path ?? null;
+  async function loadBooks() {
+    try { state.books = (await get('/api/projects')).projects; } catch { return; } // as above
+    if (state.view === 'rules') state.book ??= firstBook();
     render();
   }
   async function loadStats() {
@@ -606,6 +634,23 @@ function start() {
     state.flowBusy = false;
     render();
     focusOn('flow-head');
+  }
+
+  /** What the owner does to rules and memos. `mine` = the draft whose text goes with it. */
+  async function act(project, body, ev, { mine = null, focus = 'goal' } = {}) {
+    if (ev.detail > 1 || state.bookBusy || Date.now() < calmUntil) return;
+    Object.assign(state, { bookBusy: true, bookError: null });
+    if (mine) mine.error = null;
+    render();
+    try {
+      const { project: book } = await post('/api/projects', { id: crypto.randomUUID(), project, ...body });
+      state.books = [...state.books.filter((b) => b.project !== project), book];
+      if (mine) Object.assign(mine, { text: '', open: false, round: (mine.round ?? 0) + 1 }); // a new, empty field
+      calmUntil = Date.now() + 700; // the rows below have just moved
+    } catch (err) { if (mine) mine.error = sendError(err); else state.bookError = sendError(err); }
+    state.bookBusy = false;
+    render();
+    focusOn(focus);
   }
 
   async function answer(d, option, ev) {
@@ -727,14 +772,16 @@ function start() {
   const flowTitle = (flow) => `${flow.kind} v${flow.versions.at(-1).n}`;
 
   const projectOf = (run) => state.runs?.find((r) => r.id === run.id)?.project ?? run.flow?.project ?? run.cwd;
-  const nameOf = (path) => projectList(state.runs ?? [], state.flows).find((p) => p.path === path)?.name ?? projectName(path);
+  const nameOf = (path) => allProjects().find((p) => p.path === path)?.name ?? projectName(path);
 
   function sideBar(at) {
     const runs = inProject(state.runs);
     const flows = inProject(state.flows);
     const { sel, project, view } = state;
-    const projects = projectList(state.runs, state.flows);
-    const others = view === 'home' ? 0 : totalOpen(runs.filter((r) => r.id !== sel || view === 'flows')); // the overview shows them itself
+    const projects = allProjects();
+    const books = inProject(state.books);
+    const proposed = openProposals(books).length;
+    const others = view === 'home' ? 0 : totalOpen(runs.filter((r) => r.id !== sel || view !== 'runs')); // the overview shows them itself
     const elsewhere = totalOpen(state.runs) - totalOpen(runs);
     const item = (r) => link(`run:${r.id}`, { view: 'runs', sel: r.id }, { 'aria-current': view === 'runs' && r.id === sel ? 'page' : null },
     h('span', { class: 'goal' }, r.goal),
@@ -743,7 +790,14 @@ function start() {
     h('span', { class: 'meta' }, [!project && nameOf(r.project), r.status === 'cancelled' ? LABELS.run.cancelled : `${r.progress.done}/${r.progress.total}`, `${duration(at - ms(r.updatedAt))} trước`].filter(Boolean).join(' · ')));
     const flowItem = (f) => link(`flow:${f.id}`, { view: 'flows', flowId: f.id }, { 'aria-current': f.id === state.flowId ? 'page' : null },
       h('span', { class: 'goal' }, flowTitle(f)), h('span', { class: 'meta' }, `${f.versions.at(-1).steps.length} bước · sửa ${clock(f.versions.at(-1).at, at)}`));
-    const groups = view !== 'flows'
+    const bookItem = (p) => {
+      const book = bookOf(p.path);
+      const waits = openProposals([book]).length;
+      return link(`rules:${p.path}`, { view: 'rules', book: p.path }, { 'aria-current': p.path === state.book ? 'page' : null },
+        h('span', { class: 'goal' }, p.name), waits > 0 && h('span', { class: 'badge' }, waits),
+        h('span', { class: 'meta' }, `${book.rules.at(-1)?.rules.length ?? 0} luật · ${book.memos.filter((m) => ms(m.expiresAt) > at).length} ghi nhớ`));
+    };
+    const groups = view === 'rules' ? [{ name: 'Dự án', items: projects.filter((p) => !project || p.path === project).map(bookItem) }] : view !== 'flows'
       ? groupRuns(runs).map((g) => ({ name: g.name, items: g.runs.map(item) }))
       : projects.map((p) => ({ name: p.name, items: flows.filter((f) => f.project === p.path).map(flowItem) })).filter((g) => g.items.length);
     return h('header', { key: 'side', class: state.menu ? 'side open' : 'side' },
@@ -753,7 +807,7 @@ function start() {
           key: 'menu', class: 'menu', 'data-f': 'menu', 'aria-expanded': String(state.menu), 'aria-controls': 'runs',
           on: { click: () => { state.menu = !state.menu; render(); } },
         }, project ? nameOf(project) : 'Tất cả dự án', others + elsewhere > 0 && h('span', { class: 'badge' }, others + elsewhere), icon('down'))),
-      h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Dự án, run và flow' },
+      h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Dự án, run, flow và luật' },
         h('label', { key: 'project', class: 'project' }, icon('folder'), h('span', { class: 'sr' }, 'Dự án'),
           h('select', { 'data-f': 'project', on: { change: (ev) => chooseProject(ev.target.value) } },
             h('option', { key: 'all', value: '' }, 'Tất cả dự án'),
@@ -763,7 +817,8 @@ function start() {
         link('home', { view: 'home' }, { class: 'to-home', 'aria-current': view === 'home' ? 'page' : null }, icon('home'), 'Toàn cảnh'),
         h('div', { key: 'tabs', class: 'tabs' },
           link('tab:runs', { view: 'runs' }, { 'aria-current': view === 'runs' ? 'true' : null }, `Run ${runs.length}`),
-          link('tab:flows', { view: 'flows' }, { 'aria-current': view === 'flows' ? 'true' : null }, `Flow ${flows.length}`)),
+          link('tab:flows', { view: 'flows' }, { 'aria-current': view === 'flows' ? 'true' : null }, `Flow ${flows.length}`),
+          link('tab:rules', { view: 'rules' }, { 'aria-current': view === 'rules' ? 'true' : null }, 'Luật', proposed > 0 && h('span', { class: 'badge' }, proposed))),
         groups.map((g) => h('section', { key: g.name }, h('h2', null, g.name), g.items))));
   }
 
@@ -1049,6 +1104,101 @@ function start() {
     ];
   }
 
+  const PROPOSAL_NAMES = { add: 'Thêm luật', change: 'Đổi luật', drop: 'Bỏ luật' };
+  const ownerField = (mine, id, label, max, hint) => [
+    h('label', { key: 'label', for: id }, label, hint && h('small', null, hint)),
+    h('span', { key: 'count', class: noteLength(mine.text) > max ? 'count over' : 'count' }, `${noteLength(mine.text)}/${max}`),
+    h('textarea', { key: `text${mine.round ?? 0}`, id, rows: '2', 'data-f': id, readonly: state.bookBusy, init: { value: mine.text }, on: { input: (ev) => { mine.text = ev.target.value; mine.error = null; render(); } } }),
+  ];
+  const runLink = (key, id) => link(key, { view: 'runs', sel: id }, null, state.runs?.find((r) => r.id === id)?.goal ?? `run ${id}`);
+
+  /** An agent proposes, only the owner decides. Nothing waits for it. */
+  function proposalCard({ book, x }, at, far = false) {
+    const key = `proposal:${book.id}:${x.id}`;
+    const mine = draft(key);
+    const send = (action) => ({ click: (ev) => {
+      const note = cleanNote(mine.text);
+      if (action === 'refuse' && !note) { mine.error = 'Ghi lý do rồi bấm lại "Từ chối"'; render(); focusOn(`text:${key}`); return; }
+      act(book.project, { action, proposal: x.id, note: action === 'refuse' ? note : null }, ev, { mine });
+    } });
+    return h('article', { key, class: 'decision proposal', 'aria-labelledby': `q-${key}` },
+      h('span', { key: 'icon', class: 'sign' }, icon('rule')),
+      h('p', { key: 'where', class: 'where' }, far && h('b', { key: 'project' }, nameOf(book.project)), h('span', { class: 'tag' }, PROPOSAL_NAMES[x.action]), runLink(`from:${key}`, x.run), h('span', null, `${duration(at - ms(x.at))} trước`)),
+      h('h3', { key: 'q', id: `q-${key}` }, x.text ?? x.was),
+      x.action === 'change' && h('p', { key: 'was', class: 'why' }, `Đang là: ${x.was}`),
+      h('p', { key: 'why', class: 'why' }, x.why),
+      h('div', { key: 'options', class: 'options permit' },
+        h('button', { class: 'option yes', disabled: state.bookBusy, 'data-f': `${key}:yes`, on: send('accept') }, h('b', null, 'Duyệt')),
+        h('button', { class: 'option', disabled: state.bookBusy, 'data-f': `${key}:no`, on: send('refuse') }, h('b', null, 'Từ chối'))),
+      h('div', { key: 'note', class: 'note' }, ownerField(mine, `text:${key}`, 'Lý do', LIMITS.ownerNote, 'chỉ cần khi từ chối')),
+      mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error));
+  }
+  const proposalSection = (list, at, far) => list.length > 0 && h('section', { key: 'proposals', class: 'decide', 'aria-labelledby': 'proposals' },
+    h('h2', { id: 'proposals' }, 'Agent đề xuất luật', list.length > 1 && h('span', { class: 'badge' }, list.length)),
+    h('div', { class: 'decisions' }, list.map((item) => proposalCard(item, at, far))));
+
+  function ruleRow(book, r) {
+    const key = `rule:${book.project}:${r.id}`;
+    const mine = draft(key);
+    const text = cleanNote(mine.text);
+    if (!mine.open) {
+      return h('li', { key: r.id }, h('span', { class: 'head' }, h('b', null, r.text),
+        h('span', { class: 'acts' },
+          h('button', { class: 'plain more', 'data-f': key, 'aria-label': `Sửa: ${r.text}`, on: { click: () => { Object.assign(mine, { open: true, text: r.text }); render(); focusOn(`text:${key}`); } } }, 'Sửa'),
+          h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `drop:${key}`, 'aria-label': `Bỏ: ${r.text}`, on: { click: (ev) => act(book.project, { action: 'drop', rule: r.id }, ev) } }, 'Bỏ'))));
+    }
+    return h('li', { key: `${r.id}:edit` }, h('div', { class: 'note reopen-form' }, ownerField(mine, `text:${key}`, 'Sửa luật', LIMITS.rule),
+      mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error),
+      h('div', { key: 'buttons', class: 'buttons' },
+        h('button', { class: 'second go', disabled: state.bookBusy || !text || text === r.text, 'data-f': `save:${key}`, on: { click: (ev) => act(book.project, { action: 'change', rule: r.id, text }, ev, { mine, focus: key }) } }, 'Lưu'),
+        h('button', { class: 'plain link', 'data-f': `stop:${key}`, on: { click: () => { Object.assign(mine, { open: false, error: null }); render(); focusOn(key); } } }, 'Thôi'))));
+  }
+
+  /** Rules and memos of one project. */
+  function rulesView(at) {
+    const path = state.book;
+    if (!path) return h('p', { key: 'empty', class: 'empty', role: 'status' }, 'Chưa có dự án nào');
+    const book = bookOf(path);
+    const rules = book.rules.at(-1)?.rules ?? [];
+    const versions = [...book.rules].reverse();
+    const memos = [...book.memos].sort((a, b) => ms(b.expiresAt) - ms(a.expiresAt));
+    const mine = draft(`new-rule:${path}`);
+    const text = cleanNote(mine.text);
+    return [
+      h('section', { key: 'goal', class: 'run' },
+        h('p', { class: 'crumb' }, icon('folder'), nameOf(path)),
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Luật và ghi nhớ')),
+      state.bookError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.bookError),
+      proposalSection(openProposals([book]), at),
+      h('div', { key: 'work', class: 'flow-page' },
+        h('div', { key: 'main' },
+          h('section', { class: 'panel', 'aria-labelledby': 'rules' },
+            h('div', { class: 'title-bar' }, h('h2', { id: 'rules' }, 'Luật'), h('span', { class: 'hint' }, 'Mọi agent của dự án phải theo')),
+            rules.length > 0 && h('ol', { key: 'list', class: 'flow-steps rules' }, rules.map((r) => ruleRow(book, r))),
+            h('div', { key: 'add', class: 'note reopen-form' }, ownerField(mine, 'new-rule', 'Thêm luật', LIMITS.rule),
+              mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error),
+              h('div', { key: 'buttons', class: 'buttons' }, h('button', { class: 'second go', disabled: state.bookBusy || !text, 'data-f': 'add-rule', on: { click: (ev) => act(path, { action: 'add', text }, ev, { mine, focus: 'new-rule' }) } }, 'Thêm')))),
+          versions.length > 0 && h('section', { key: 'versions', class: 'panel', 'aria-labelledby': 'rule-versions' },
+            h('div', { class: 'title-bar' }, h('h2', { id: 'rule-versions' }, 'Các bản')),
+            h('ul', { class: 'rows' }, versions.map((v, i) => h('li', { key: v.n },
+              h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Đang dùng'), h('time', { datetime: v.at }, clock(v.at, at))),
+              h('span', null, v.why),
+              (i + 1 < versions.length || v.n === 1) && ruleChanges(versions[i + 1], v).map((line) => h('span', { class: 'change' }, line)),
+              i > 0 && h('button', { class: 'second', disabled: state.bookBusy, 'data-f': `rules-revert:${v.n}`, on: { click: (ev) => act(path, { action: 'revert', to: v.n }, ev) } }, `Quay lại v${v.n}`)))))),
+        h('section', { key: 'memos', class: 'panel', 'aria-labelledby': 'memos' },
+          h('div', { class: 'title-bar' }, h('h2', { id: 'memos' }, 'Ghi nhớ của agent'), h('span', { class: 'hint' }, `Không ai mở ${MEMO_DAYS} ngày thì hết hạn`)),
+          memos.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Chưa có gì'),
+          h('ul', { key: 'list', class: 'rows' }, memos.map((m) => {
+            const left = ms(m.expiresAt) - at;
+            return h('li', { key: m.id },
+              h('span', { class: 'head' }, h('b', null, m.title), left <= 0 && h('span', { key: 'old', class: 'tag' }, 'Hết hạn'),
+                h('span', { class: 'acts' }, left <= 0 && h('button', { key: 'keep', class: 'plain more', disabled: state.bookBusy, 'data-f': `keep:${m.id}`, 'aria-label': `Giữ: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-keep', memo: m.id }, ev) } }, 'Giữ'), h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `memo:${m.id}`, 'aria-label': `Bỏ: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-drop', memo: m.id }, ev) } }, 'Bỏ'))),
+              h('span', null, m.text),
+              h('span', { class: 'change' }, [`đọc ${m.reads} lần`, left > 0 && `còn ${duration(left)}`].filter(Boolean).join(' · '), ' · ', runLink(`memo-run:${m.id}`, m.run)));
+          })))),
+    ];
+  }
+
   /** Class of each step near the hovered, focused or selected one. */
   function neighbours() {
     const near = new Map();
@@ -1128,6 +1278,7 @@ function start() {
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
         h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
         h('div', { class: 'decisions' }, asked.map(({ run, d }) => decisionCard(run, d, at, true)))),
+      !only && proposalSection(openProposals(inProject(state.books)), at, !state.project),
       h('div', { key: 'board', class: only ? 'board one' : 'board' }, shownLanes.map(({ id, name }) => {
         const all = byLane.get(id);
         const list = only ? all : all.slice(0, LANE_SHORT);
@@ -1256,10 +1407,11 @@ function start() {
     const run = onHome ? null : state.run;
     const runs = state.runs ?? [];
     const onFlows = state.view === 'flows' && state.runs !== null;
-    const empty = onFlows ? null : emptyText(onHome ? { ...state, runs: snapped ? state.runs : null, run: null, sel: null } : state);
+    const onRules = state.view === 'rules' && state.runs !== null;
+    const empty = onFlows || onRules ? null : emptyText(onHome ? { ...state, runs: snapped ? state.runs : null, run: null, sel: null } : state);
     patch(app, [
-      state.runs !== null && (runs.length > 0 || state.flows.length > 0) && sideBar(now()),
-      onFlows ? h('main', { key: `flow:${state.flowId}` }, flowView(now())) : h('main', { key: onHome ? 'home' : run?.id ?? 'main' },
+      state.runs !== null && (runs.length > 0 || state.flows.length > 0 || state.books.length > 0) && sideBar(now()),
+      onRules ? h('main', { key: `rules:${state.book}` }, rulesView(now())) : onFlows ? h('main', { key: `flow:${state.flowId}` }, flowView(now())) : h('main', { key: onHome ? 'home' : run?.id ?? 'main' },
         state.error && empty === null && h('p', { key: 'error', class: 'error', role: 'alert' }, state.error),
         empty !== null && h('p', { key: 'empty', class: 'empty', role: 'status' }, empty),
         run && runView(),

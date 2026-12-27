@@ -175,8 +175,8 @@ export function statusLines(run) {
   ];
 }
 
-/** All a worker needs, also one that never saw the skill. `text` is the ref as typed, `as` the worker's name or undefined. */
-export function briefLines(run, text, as) {
+/** All a worker needs, also one that never saw the skill. `text` is the ref as typed, `as` the worker's name or undefined, `known` the lines of the project. */
+export function briefLines(run, text, as, known = []) {
   const ref = parseRef(text);
   const step = run.steps.find((s) => s.id === ref.step);
   if (!step) throw new WfError('E_NO_STEP', { ref: text, run: run.id });
@@ -194,6 +194,7 @@ export function briefLines(run, text, as) {
     `Mục tiêu: ${run.goal}`,
     ...deps.filter((d) => d.status === 'done').map((d) => `Đã có ${d.id}: ${d.note} (${d.evidence})`),
     ...run.decisions.filter((d) => d.kind === 'ask' && d.status === 'answered' && near.includes(d.step)).map((d) => `Đã chốt: ${d.q} ${said(d)}`),
+    ...known,
     'Làm bước này tới khi xong, không làm bước khác. Báo cho chủ xem:',
     `- nhận việc: wf agent ${full} start --as ${name}`,
     `- mỗi khi đổi việc: wf agent ${full} doing "đang làm gì" --as ${name}`,

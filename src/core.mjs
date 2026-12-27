@@ -456,8 +456,8 @@ export function runIdOf(cmd, args) {
   return args.run;
 }
 
-/** `wf new`. ctx: {now, session, cwd, url, flow, codeState}; flow = {link, version} of pickFlow. Returns {entry, body}. */
-export function createRun(id, args, { now, session = null, cwd, url, flow = null, codeState = null }) {
+/** `wf new`. ctx: {now, session, cwd, url, flow, codeState, project}; flow = {link, version} of pickFlow, project = lines of projectLines. Returns {entry, body}. */
+export function createRun(id, args, { now, session = null, cwd, url, flow = null, codeState = null, project = [] }) {
   if (typeof cwd !== 'string' || !cwd) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
   checkCount('steps', args.steps, COUNTS.steps);
   const texts = textCollector();
@@ -474,7 +474,7 @@ export function createRun(id, args, { now, session = null, cwd, url, flow = null
   addEvent(run, now, 'new', null, { text: goal });
   finalize(entry, now);
   const ready = readyRefs(run);
-  return { entry, body: body(run, reply([...planLines(run, ready), run.flow?.base && `theo flow ${kind} v${run.flow.base}`, `xem: ${url}/?run=${id}`], { rev: 1, ready })) };
+  return { entry, body: body(run, reply([...planLines(run, ready), run.flow?.base && `theo flow ${kind} v${run.flow.base}`, `xem: ${url}/?run=${id}`, ...project], { rev: 1, ready })) };
 }
 
 /** Every command except `new`. ctx: {now, session, codeState, finishFlow}; only `take` uses the session, only a new gate the codeState, only `finish` the finishFlow. Returns {entry, body, wrote}; entry is the old one when nothing was written. */

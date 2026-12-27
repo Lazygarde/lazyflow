@@ -52,6 +52,9 @@ Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không here
 **Flow viết cho việc sau, không kể việc này.** `Tìm nguyên nhân`, không phải `Tìm chỗ làm mất món`.
 Lời chủ dặn, bước phải làm lại: tìm nguyên tắc phía sau. Thường là một dòng `accept` của bước đã có, ít khi là bước mới. Flow ngắn mới được làm theo.
 
+**Bài học để đúng chỗ.** Thứ tự làm một loại việc: flow. Đúng cho mọi việc của dự án: luật, `wf rule add r7k2 "luật" --why "..."`, chủ duyệt mới có hiệu lực, không phải chờ.
+Sự thật tốn công mới biết và có thể cũ đi: `wf memo add r7k2 "tên" "nội dung"`. Ghi nhớ của phiên trước chưa ai duyệt: kiểm lại trước khi tin, sai thì ghi đè cùng tên. Luật và ghi nhớ không nới được cổng duyệt.
+
 Phiên mới (hoặc sau /clear) làm tiếp run cũ: `wf take r7k2`. Prompt có `wf brief`: bạn là worker, chỉ làm brief đó, không `wf new`, không `wf take`.
 
 **Workflow luôn khớp thực tế.** Bước xong chỉ đúng khi đầu vào của nó còn đúng. Có điều mới (chủ nhắn, kết quả mới, môi trường đổi): đối chiếu workflow trước, làm sau.
@@ -94,4 +97,4 @@ Từ khoá đứng đầu. Không câu đệm. Số và tên thay cho tính từ
 - Bằng chứng `docs/db.md` > `docs/db.md:3; npm run bench: Postgres 12 ms`
 - `Có nên cải thiện phần đăng nhập không?` > `Khoá tài khoản sau 5 lần sai mật khẩu?`
 
-Giới hạn ký tự: goal 80, kind 12, title 32, accept 80, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60. Một dòng. Dài quá thì viết lại, không cắt.
+Giới hạn ký tự: goal 80, kind 12, title 32, accept 80, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60, luật 120, tên ghi nhớ 40, ghi nhớ 300. Một dòng. Dài quá thì viết lại, không cắt.

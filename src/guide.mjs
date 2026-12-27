@@ -6,7 +6,7 @@ const L = LIMITS;
 /** Shared by the guide and skill/SKILL.md (test/guide.test.mjs compares them). */
 export const LIMITS_LINE = `Giới hạn ký tự: goal ${L.goal}, kind ${L.kind}, title ${L.title}, accept ${L.accept}, note ${L.note}, reason ${L.reason}, `
   + `evidence ${L.evidence}, q ${L.question}, why ${L.why}, label ${L.optionLabel}, effect ${L.optionEffect}, `
-  + `tên agent ${L.agentName}, doing ${L.doing}. Một dòng. Dài quá thì viết lại, không cắt.`;
+  + `tên agent ${L.agentName}, doing ${L.doing}, luật ${L.rule}, tên ghi nhớ ${L.memoTitle}, ghi nhớ ${L.memo}. Một dòng. Dài quá thì viết lại, không cắt.`;
 
 const NEW = {
   goal: 'Sửa lỗi giỏ hàng mất món khi đăng nhập',
@@ -50,6 +50,8 @@ FLOW: quy trình của một loại việc trong dự án, dùng lại cho lần
 - Cuối việc, chọn một:
   wf finish <run> --keep: không có bài học mới. Đây là mặc định.
   wf flow save <run> -f <file> với {"why": "...", "steps": [...]}, rồi wf finish <run>: lần đầu, hoặc có bài học đúng cho mọi lần sau.
+  wf rule add <run> "luật" --why "...": điều đúng cho mọi việc của dự án, chủ duyệt mới có hiệu lực, không phải chờ.
+  wf memo add <run> "tên" "nội dung": sự thật tốn công mới biết. Ghi nhớ của phiên trước: kiểm lại trước khi tin.
   wf finish <run> --no-flow "lý do": việc không lặp lại.
 - Viết flow cho việc sau, không kể việc này. Lời chủ dặn, bước làm lại: thường là một dòng accept (đạt khi) của bước đã có, ít khi là bước mới.
 
