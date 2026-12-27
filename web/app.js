@@ -84,6 +84,34 @@ export const EVENT_LABELS = Object.freeze({
   retry: 'Làm lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', stale: 'Duyệt hết hiệu lực', answer: 'Bạn chốt',
 });
 
+/** Events of the run itself, not of one step. */
+export const RUN_EVENT_LABELS = Object.freeze({ new: 'Tạo run', plan: 'Đổi kế hoạch', finish: 'Xong run', cancel: 'Huỷ run' });
+
+/** All events, newest first: [{seq, at, type, step, title, label, text}]. Text that only repeats the goal or the question is left out. */
+export function feed(run) {
+  const titles = new Map(run.steps.map((s) => [s.id, s.title]));
+  const decisions = new Map(run.decisions.map((d) => [d.id, d]));
+  return run.events.map((ev) => ({
+    seq: ev.seq, at: ev.at, type: ev.type, step: titles.has(ev.step) ? ev.step : null, title: titles.get(ev.step) ?? ev.step,
+    label: EVENT_LABELS[ev.type] ?? RUN_EVENT_LABELS[ev.type] ?? ev.type,
+    text: ev.type === 'new' || ev.type === 'gate' ? null : ev.type === 'answer' ? answerText(decisions.get(ev.decision)) ?? ev.text : ev.text,
+  })).reverse();
+}
+
+/** Runs for the side list, the ones that wait for the owner first: [{name, runs}]. */
+export function groupRuns(runs) {
+  const of = (r) => (r.open > 0 ? 0 : r.status === 'active' ? 1 : 2);
+  return ['Chờ bạn', 'Đang chạy', 'Đã đóng'].map((name, i) => ({ name, runs: runs.filter((r) => of(r) === i) })).filter((g) => g.runs.length);
+}
+
+/** How long the run took; saving its flow later does not count. */
+export const spent = (run, now) => {
+  const end = run.events.findLast((ev) => ev.type === 'finish' || ev.type === 'cancel');
+  return (run.status === 'active' ? now : ms(end?.at ?? run.updatedAt)) - ms(run.createdAt);
+};
+
+export const projectName = (cwd) => cwd?.split('/').filter(Boolean).at(-1) ?? '';
+
 /** Events of a step by try, newest try first, oldest event first: [{try, items: [{at, type, label, text, evidence}]}]. */
 export function history(run, stepId) {
   const tries = new Map();
@@ -150,6 +178,15 @@ export function proofBefore(run, id) {
   visit(id);
   const steps = run.steps.filter((s) => found.has(s.id) && s.status === 'done').map((step) => ({ step, files: filesOf(run, step) }));
   return { steps: steps.filter((x) => x.files.length), files: steps.reduce((n, x) => n + x.files.length, 0), bare: steps.filter((x) => !x.files.length).map((x) => x.step.title) };
+}
+
+/** Recorded commands whose latest run failed, among the files of `proofBefore`. */
+export function failedCommands({ steps }) {
+  return steps.flatMap(({ files }) => {
+    const last = new Map();
+    for (const f of files) if (f.source === 'run') last.set(f.cmd, f.exit);
+    return [...last].filter(([, exit]) => exit !== 0).map(([cmd]) => cmd);
+  });
 }
 
 /** Who made a file, and what makes it weak. */
@@ -220,6 +257,19 @@ export function edgePath(cols, from, to) {
 const SVG = 'http://www.w3.org/2000/svg';
 const h = (tag, props, ...kids) => ({ tag, props: props ?? {}, kids });
 
+const ICONS = Object.freeze({
+  done: 'M3.5 8.5l3 3 6-7', failed: 'M4.5 4.5l7 7M11.5 4.5l-7 7', skipped: 'M4 8h8', ready: 'M6 4.5v7l5.5-3.5z',
+  waiting: 'M6 6.2a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.6M8 12v.01', running: 'M8 7.9v.2', pending: '',
+  gate: 'M8 2l5 1.8v3.7c0 3.2-2.1 5.3-5 6.5-2.9-1.2-5-3.3-5-6.5V3.8z', clock: 'M8 4.8V8l2.2 1.4M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0',
+  alert: 'M8 2.5l6 10.8H2zM8 6.6v3M8 11.4v.01', back: 'M3 6h6.5a3.5 3.5 0 0 1 0 7H6M3 6l3-3M3 6l3 3', note: 'M3 4.5h10M3 8h10M3 11.5h6',
+  flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
+});
+export const EVENT_ICONS = Object.freeze({
+  start: 'ready', note: 'note', done: 'done', fail: 'failed', skip: 'skipped', retry: 'back', reset: 'back', ask: 'waiting', gate: 'gate',
+  stale: 'alert', answer: 'done', new: 'flow', plan: 'flow', finish: 'done', cancel: 'failed',
+});
+const icon = (name) => h('svg', { class: 'icon', viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
+
 /** Keyed patch: nodes that stay are never moved or rebuilt, so focus, caret, scroll and drafts survive. */
 function patch(el, kids) {
   const old = new Map();
@@ -235,7 +285,7 @@ function patch(el, kids) {
       if (node.data !== String(kid)) node.data = String(kid);
     } else {
       if (!node) {
-        node = tag === 'svg' ? document.createElementNS(SVG, tag) : document.createElement(tag);
+        node = tag === 'svg' || tag === 'path' ? document.createElementNS(SVG, tag) : document.createElement(tag);
         node.wfOn = {};
         Object.assign(node, kid.props.init);
       }
@@ -269,7 +319,7 @@ function start() {
   const state = {
     runs: null, run: null, got: 0, sel: new URLSearchParams(location.search).get('run'),
     flow: null, flowOpen: false, flowError: null, flowBusy: false, // the stored flow of the run and its panel
-    step: null, hover: null, menu: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
+    step: null, hover: null, menu: false, feedAll: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
   };
   const drafts = new Map(); // decision id -> {text, sending, sent, error, request}
   const draft = (id) => { if (!drafts.has(id)) drafts.set(id, { text: '' }); return drafts.get(id); };
@@ -319,8 +369,9 @@ function start() {
     if (again !== null) { const next = again; again = null; refresh(next); }
   }
 
+  let source = null;
   function connect() {
-    const source = new EventSource('/api/events');
+    source = new EventSource('/api/events');
     const slow = setTimeout(() => { state.lost = true; render(); }, 1500);
     source.onopen = () => { clearTimeout(slow); state.lost = false; refresh(true); };
     source.onmessage = (ev) => {
@@ -339,7 +390,7 @@ function start() {
 
   function select(id, push = true) {
     if (push && id !== state.sel) window.history.pushState(null, '', `?run=${id}`);
-    Object.assign(state, { sel: id, menu: false, flow: null, flowOpen: false, step: null, hover: null, error: null });
+    Object.assign(state, { sel: id, menu: false, flow: null, flowOpen: false, step: null, hover: null, feedAll: false, error: null });
     if (state.run?.id !== id) state.run = null;
     render();
     refresh();
@@ -405,7 +456,11 @@ function start() {
   // ---- view
 
   const focusOn = (key) => key && app.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-  const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { 'aria-hidden': 'true' }), label);
+  const gateTag = () => h('span', { key: 'gate', class: 'tag gate' }, icon('gate'), 'Cổng duyệt');
+  /** One segment per step, so the bar needs no inline style. */
+  const bar = (states) => h('span', { class: 'segments', 'aria-hidden': 'true' }, states.map((s, i) => h('i', { key: i, 'data-s': s })));
+  const closeButton = (key, click) => h('button', { class: 'plain x', 'data-f': key, 'aria-label': 'Đóng', on: { click } }, icon('close'));
+  const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { class: 'mark' }, icon(s === 'lost' ? 'waiting' : s)), label);
   const evidence = (text) => linkParts(text).map((p) => (p.href
     ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.text) : p.text));
   const fileHref = (f) => (f.gone ? null : `/api/files/${state.run.id}/${f.id}`);
@@ -449,33 +504,45 @@ function start() {
     else if (box.right > view.right) graph.scrollLeft += box.right - view.right + 24;
   }
 
-  function topBar() {
+  function sideBar(at) {
     const { runs, sel } = state;
-    const others = runs.filter((r) => r.id !== sel && r.open > 0);
-    return h('header', { key: 'top', class: 'top' },
-      h('button', {
-        key: 'menu', class: 'plain', 'data-f': 'menu', 'aria-expanded': String(state.menu), 'aria-controls': 'runs',
-        on: { click: () => { state.menu = !state.menu; render(); } },
-      }, h('b', null, sel), ` / ${runs.length} run`, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
-      others.length > 0 && h('button', { key: 'other', class: 'other', 'data-f': 'other', on: { click: () => select(others[0].id) } },
-        `Run khác chờ bạn: ${totalOpen(others)}`),
-      state.lost && h('span', { key: 'lost', class: 'lost', role: 'status' }, 'Mất kết nối'),
-      state.menu && h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Chọn run' }, runs.map((r) => h('a', {
-        key: r.id, href: `?run=${r.id}`, 'data-f': `run:${r.id}`, 'aria-current': r.id === sel ? 'page' : null,
-        on: { click: (ev) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; ev.preventDefault(); select(r.id); focusOn('menu'); } },
-      },
-      h('span', { class: 'goal' }, r.goal),
-      h('span', { class: 'meta' }, `${r.id} · ${LABELS.run[r.status]} · ${r.progress.done}/${r.progress.total}`),
-      r.open > 0 && h('span', { class: 'badge' }, `${r.open} chờ bạn`)))));
+    const others = totalOpen(runs.filter((r) => r.id !== sel));
+    const item = (r) => h('a', {
+      key: r.id, href: `?run=${r.id}`, 'data-f': `run:${r.id}`, 'aria-current': r.id === sel ? 'page' : null,
+      on: { click: (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+        ev.preventDefault();
+        const { menu } = state;
+        select(r.id);
+        focusOn(menu ? 'menu' : `run:${r.id}`);
+      } },
+    },
+    h('span', { class: 'goal' }, r.goal),
+    r.open > 0 && h('span', { class: 'badge' }, r.open),
+    bar(Array.from({ length: r.progress.total }, (_, i) => (i < r.progress.done ? 'done' : 'pending'))),
+    h('span', { class: 'meta' }, [projectName(r.cwd), r.status === 'cancelled' ? LABELS.run.cancelled : `${r.progress.done}/${r.progress.total}`, `${duration(at - ms(r.updatedAt))} trước`].filter(Boolean).join(' · ')));
+    return h('header', { key: 'side', class: state.menu ? 'side open' : 'side' },
+      h('div', { class: 'brand' }, h('b', null, APP),
+        state.lost ? h('span', { key: 'lost', class: 'lost', role: 'status' }, 'Mất kết nối') : h('span', { key: 'live', class: 'online' }, 'Trực tiếp'),
+        h('button', {
+          key: 'menu', class: 'menu', 'data-f': 'menu', 'aria-expanded': String(state.menu), 'aria-controls': 'runs',
+          on: { click: () => { state.menu = !state.menu; render(); } },
+        }, `${runs.length} run`, others > 0 && h('span', { class: 'badge' }, others), icon('down'))),
+      h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Chọn run' }, groupRuns(runs).map((g) => h('section', { key: g.name },
+        h('h2', null, g.name), g.runs.map(item)))));
   }
 
-  function proofBox(id) {
-    const { steps, files, bare } = proofBefore(state.run, id);
+  function proofBox(proof) {
+    const { steps, files, bare } = proof;
     if (!files && !bare.length) return null;
+    const failed = failedCommands(proof);
     return h('section', { key: 'proof', class: 'proofs' },
-      h('h4', null, `Bằng chứng: ${files} file`),
+      files > 0 && h('h4', { key: 'head' }, `Bằng chứng: ${files} file`),
+      failed.length > 0 && h('p', { key: 'failed', class: 'warn' }, icon('alert'), h('span', null, `Lệnh còn lỗi: ${failed.join(', ')}`)),
       steps.map(({ step, files: list }) => h('div', { key: step.id }, h('span', { class: 'from' }, step.title), fileList(list))),
-      bare.length > 0 && h('p', { key: 'bare', class: 'bare' }, `Chỉ có lời agent: ${bare.join(', ')}`));
+      bare.length > 0 && (files
+        ? h('p', { key: 'bare', class: 'bare' }, `Chỉ có lời agent: ${bare.join(', ')}`)
+        : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `Không có file, chỉ có lời agent: ${bare.join(', ')}`))));
   }
 
   function decisionCard(d, at) {
@@ -486,18 +553,23 @@ function start() {
     const id = `note-${d.id}`;
     const send = (option) => ({ click: (ev) => answer(d, option, ev) });
     const known = state.run.steps.some((s) => s.id === d.step);
+    const permit = d.kind !== 'ask';
+    const proof = d.kind === 'gate' && known && proofBefore(state.run, d.step);
+    // Approve stands out only when nothing speaks against it.
+    const weak = proof && (failedCommands(proof).length > 0 || (proof.bare.length > 0 && !proof.files));
     return h('article', { key: d.id, class: 'decision', 'aria-labelledby': `q-${d.id}`, 'aria-busy': mine.sending ? 'true' : null },
+      h('span', { key: 'icon', class: 'sign' }, icon(permit ? 'gate' : 'waiting')),
       h('p', { key: 'where', class: 'where' },
         known ? h('button', { class: 'plain link', 'data-f': `where:${d.id}`, on: { click: () => openStep(d.step) } }, titleOf(d.step)) : h('span', null, d.step),
         d.try > 1 && h('span', { class: 'tag' }, `Lần ${d.try}`),
-        !gone && h('span', { class: 'age' }, `chờ ${duration(at - ms(d.askedAt))}`)),
+        !gone && h('span', { class: 'age' }, icon('clock'), `chờ ${duration(at - ms(d.askedAt))}`)),
       h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
       h('p', { key: 'why', class: 'why' }, d.why),
-      d.kind === 'gate' && known && proofBox(d.step),
+      proof && proofBox(proof),
       gone
         ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
-        : h('div', { key: 'options', class: 'options' }, d.options.map((o, i) => h('button', {
-          key: i, class: d.rec === i ? 'option rec' : 'option', disabled: off, 'data-f': `${d.id}:${i}`, on: send(i),
+        : h('div', { key: 'options', class: permit ? 'options permit' : 'options' }, d.options.map((o, i) => h('button', {
+          key: i, class: `option${d.rec === i ? ' rec' : ''}${permit && i === 0 && !weak ? ' yes' : ''}`, disabled: off, 'data-f': `${d.id}:${i}`, on: send(i),
         }, h('span', { class: 'label' }, h('b', null, o.label), d.rec === i && h('em', null, 'Nên chọn')), h('span', { class: 'effect' }, o.effect)))),
       h('div', { key: 'note', class: 'note' },
         h('label', { for: id }, gone ? 'Bạn đang viết dở' : 'Dặn thêm', !gone && h('small', null, 'gửi kèm lựa chọn')),
@@ -524,7 +596,7 @@ function start() {
     h('div', { class: 'head' },
       status(stepState(s), stepLabel(s)),
       s.try > 1 && h('span', { key: 'try', class: 'tag' }, `Lần ${s.try}`),
-      s.gate && h('span', { key: 'gate', class: 'tag gate' }, 'Cổng duyệt'),
+      s.gate && gateTag(),
       live && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt)))),
     h('button', { class: 'plain title', 'data-f': `step:${s.id}`, 'aria-expanded': String(state.step === s.id), on: { click: () => openStep(s.id) } }, s.title),
     quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `im ${quiet} phút`),
@@ -549,9 +621,9 @@ function start() {
     return h('aside', { key: `detail:${run.id}:${id}`, class: 'detail', 'aria-label': 'Chi tiết bước' },
       h('div', { class: 'bar' },
         h('h2', { tabindex: '-1', 'data-f': 'detail' }, s?.title ?? id),
-        h('button', { class: 'second', 'data-f': 'close', on: { click: closeStep } }, 'Đóng')),
+        closeButton('close', closeStep)),
       s ? h('p', { key: 'state', class: 'head' }, status(stepState(s), stepLabel(s)), many && h('span', { class: 'tag' }, `Lần ${s.try}`),
-        s.gate && h('span', { class: 'tag gate' }, 'Cổng duyệt'),
+        s.gate && gateTag(),
         s.startedAt && (s.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((s.endedAt ? ms(s.endedAt) : at) - ms(s.startedAt))))
         : h('p', { key: 'state', class: 'text' }, 'Bước đã bỏ khỏi kế hoạch'),
       s && h('dl', { key: 'facts' },
@@ -571,7 +643,7 @@ function start() {
         a.doing && h('span', { class: 'doing' }, a.doing))))),
       h('section', { key: 'history' }, history(run, id).map((t) => [
         h('h3', { key: `t${t.try}` }, `Diễn biến${many ? ` lần ${t.try}` : ''}`),
-        h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', null,
+        h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', { 'data-e': ev.type },
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
         t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run.files.filter((f) => f.step === id && f.try === t.try))),
@@ -584,11 +656,11 @@ function start() {
     return h('aside', { key: `flow:${run.flow.id}`, class: 'detail', 'aria-label': 'Flow' },
       h('div', { class: 'bar' },
         h('h2', { tabindex: '-1', 'data-f': 'flow-head' }, flow ? `Flow ${flow.kind} v${newest[0].n}` : 'Flow'),
-        h('button', { class: 'second', 'data-f': 'flow-close', on: { click: toggleFlow } }, 'Đóng')),
+        closeButton('flow-close', toggleFlow)),
       state.flowError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.flowError),
       !flow && !state.flowError && h('p', { key: 'load', class: 'text' }, 'Đang tải'),
       flow && h('ol', { key: 'steps', class: 'flow-steps' }, newest[0].steps.map((s) => h('li', { key: s.id },
-        h('span', { class: 'head' }, h('b', null, s.title), s.gate && h('span', { class: 'tag gate' }, 'Cổng duyệt')),
+        h('span', { class: 'head' }, h('b', null, s.title), s.gate && gateTag()),
         s.accept && h('span', { class: 'accept' }, `Đạt khi: ${s.accept}`)))),
       flow && h('section', { key: 'versions' }, h('h3', null, 'Các bản'), h('ul', { class: 'rows' }, newest.map((v, i) => h('li', { key: v.n },
         h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Đang dùng'), h('time', { datetime: v.at }, clock(v.at, at))),
@@ -622,27 +694,54 @@ function start() {
     const why = cancelText(run);
     const flow = flowText(run);
     const panel = state.step ? detail(at) : flow && state.flowOpen && flowPanel(at);
+    const cols = columns(run.steps);
     return [
+      h('section', { key: 'goal', class: 'run' },
+        h('p', { class: 'crumb' }, icon('folder'), projectName(run.cwd), h('span', { class: 'id' }, run.id)),
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, run.goal),
+        h('p', { class: 'meta' },
+          h('span', { class: 'pill', 'data-run': asked.length && run.status === 'active' ? 'waiting' : run.status }, asked.length && run.status === 'active' ? LABELS.waiting : LABELS.run[run.status]),
+          flow
+            ? h('button', { class: 'tag flow', 'data-f': 'flow', 'aria-expanded': String(state.flowOpen), on: { click: toggleFlow } }, icon('flow'), flow.name)
+            : h('span', { class: 'tag' }, run.kind),
+          h('span', { class: 'spent' }, icon('clock'), duration(spent(run, at))),
+          h('b', { class: 'count' }, `${run.progress.done}/${run.progress.total} bước`)),
+        bar(cols.flat().map(stepState)),
+        flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
+        why && h('p', { key: 'why', class: 'text reason' }, why)),
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
         h('h2', { id: 'decide' }, 'Cần bạn chốt', ids.size > 1 && h('span', { class: 'badge' }, ids.size)),
         h('div', { class: 'decisions' }, asked.map((d) => decisionCard(d, at)))),
-      h('section', { key: 'goal', class: 'run' },
-        h('h1', { tabindex: '-1', 'data-f': 'goal' }, run.goal),
-        h('p', { class: 'meta' }, flow
-          ? h('button', { class: 'plain tag flow', 'data-f': 'flow', 'aria-expanded': String(state.flowOpen), on: { click: toggleFlow } }, flow.name)
-          : h('span', { class: 'tag' }, run.kind), h('b', null, `${run.progress.done}/${run.progress.total}`), h('span', { 'data-run': run.status }, LABELS.run[run.status])),
-        flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
-        why && h('p', { key: 'why', class: 'text reason' }, why)),
       h('div', { key: 'work', class: panel ? 'work split' : 'work' },
-        state.before > 0 && h('button', { key: 'before', class: 'plain before', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} chặng trước`),
-        h('div', { key: 'graph', class: 'graph', on: { scroll: countHidden } }, h('div', { class: 'canvas' },
-          h('svg', { raw: true, class: 'edges', 'aria-hidden': 'true' }),
-          h('ol', { class: 'cols' }, columns(run.steps).map((col, i) => h('li', {
-            key: i, class: columnClass(col), 'aria-label': `Chặng ${i + 1}`,
-          }, h('ul', null, col.map((s) => stepCard(s, at, near)))))))),
-        state.after > 0 && h('button', { key: 'after', class: 'plain after', 'data-f': 'after', on: { click: showLast } }, `${state.after} chặng sau →`),
+        h('div', { key: 'body', class: 'body' },
+          h('section', { class: 'panel', 'aria-labelledby': 'steps' },
+            h('div', { class: 'title-bar' }, h('h2', { id: 'steps' }, 'Các bước'),
+              state.before > 0 && h('button', { key: 'before', class: 'plain more', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} chặng trước`),
+              state.after > 0 && h('button', { key: 'after', class: 'plain more', 'data-f': 'after', on: { click: showLast } }, `${state.after} chặng sau →`)),
+            h('div', { key: 'graph', class: 'graph', on: { scroll: countHidden } }, h('div', { class: 'canvas' },
+              h('svg', { raw: true, class: 'edges', 'aria-hidden': 'true' }),
+              h('ol', { class: 'cols' }, cols.map((col, i) => h('li', {
+                key: i, class: columnClass(col), 'aria-label': `Chặng ${i + 1}`,
+              }, h('ul', null, col.map((s) => stepCard(s, at, near))))))))),
+          feedPanel(at)),
         panel),
     ];
+  }
+
+  const FEED_SHORT = 8;
+  function feedPanel(at) {
+    const all = feed(state.run);
+    const list = state.feedAll ? all : all.slice(0, FEED_SHORT);
+    return h('section', { key: 'feed', class: 'panel', 'aria-labelledby': 'feed' },
+      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Diễn biến'),
+        all.length > FEED_SHORT && h('button', { class: 'plain more', 'data-f': 'feed', on: { click: () => { state.feedAll = !state.feedAll; render(); } } },
+          state.feedAll ? 'Thu gọn' : `Xem hết ${all.length}`)),
+      h('ol', { class: 'feed' }, list.map((ev) => h('li', { key: ev.seq, 'data-e': ev.type },
+        h('i', { class: 'mark' }, icon(EVENT_ICONS[ev.type] ?? 'note')),
+        h('p', null, h('b', null, ev.label),
+          ev.step ? h('button', { class: 'plain link', 'data-f': `feed:${ev.seq}`, on: { click: () => openStep(ev.step) } }, ev.title) : ev.title && h('span', null, ev.title),
+          ev.text && h('span', { class: 'text' }, ev.text)),
+        h('time', { datetime: ev.at }, clock(ev.at, at))))));
   }
 
   function render() {
@@ -652,10 +751,11 @@ function start() {
     const runs = state.runs ?? [];
     const empty = emptyText(state);
     patch(app, [
-      runs.length > 0 && topBar(),
-      state.error && empty === null && h('p', { key: 'error', class: 'error', role: 'alert' }, state.error),
-      empty !== null && h('p', { key: 'empty', class: 'empty', role: 'status' }, empty),
-      run && h('main', { key: run.id }, runView()),
+      runs.length > 0 && sideBar(now()),
+      h('main', { key: run?.id ?? 'main' },
+        state.error && empty === null && h('p', { key: 'error', class: 'error', role: 'alert' }, state.error),
+        empty !== null && h('p', { key: 'empty', class: 'empty', role: 'status' }, empty),
+        run && runView()),
     ]);
     if (key && document.activeElement !== active) focusOn(key);
     if (focusNext && run && !openDecisions(run).some((d) => drafts.get(d.id)?.sent)) {
@@ -723,10 +823,10 @@ function start() {
     });
   }
 
-  let icon = null;
+  let badge = null;
   function setIcon(open) {
-    if (icon === open) return;
-    icon = open;
+    if (badge === open) return;
+    badge = open;
     const mark = open
       ? `<circle cx="16" cy="16" r="16" fill="#c2410c"/><text x="16" y="23" font-family="system-ui" font-size="20" font-weight="700" text-anchor="middle" fill="#fff">${open > 9 ? '9+' : open}</text>`
       : '<path d="M5 17l7 7L27 8" fill="none" stroke="#3b74d8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>';
@@ -746,9 +846,12 @@ function start() {
     if (state.menu) { state.menu = false; render(); focusOn('menu'); } else if (state.step) closeStep(); else if (state.flowOpen) toggleFlow();
   });
   document.addEventListener('click', (ev) => {
-    if (state.menu && !ev.composedPath().some((el) => el.classList?.contains('top'))) { state.menu = false; render(); }
+    if (state.menu && !ev.composedPath().some((el) => el.classList?.contains('side'))) { state.menu = false; render(); }
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+  // Chrome may keep a page that was left, with its stream: six of those and no request to this host gets through.
+  window.addEventListener('pagehide', () => source.close());
+  window.addEventListener('pageshow', (ev) => { if (ev.persisted) connect(); });
   window.addEventListener('popstate', () => select(new URLSearchParams(location.search).get('run') ?? pickRun(state.runs ?? []), false));
   setInterval(render, 5000);
   setTimeout(render, 300); // a slow first load says so instead of staying empty

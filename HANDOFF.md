@@ -17,6 +17,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - Flow (`docs/FLOWS.md`): mỗi dự án + loại việc có một quy trình lưu lại, nhiều bản, ở `~/.stepgate/flows`. `wf new` bắt đọc bản hiện tại, `wf finish` bắt chốt giữ, cải thiện hay không lưu. Lưu tự động, chủ quay lại bản cũ trên trang.
 - `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Bước có `accept` chỉ đóng được khi có file thật.
 - Bằng chứng (`docs/EVIDENCE.md`): `wf run` tự ghi output, mã thoát, commit; `--file` nhận ảnh, log. File nằm ở `~/.stepgate/files`. Chỉ ảnh được gửi như ảnh, còn lại là chữ thuần, vì trang này có nút Duyệt. `wf run` không được miễn guard.
+- Giao diện (`web/`): danh sách run bên trái, thẻ chốt, các bước, `Diễn biến`. CSP cấm style inline và `url(`: icon là SVG trong `ICONS`, thanh tiến độ là từng đoạn. Nút Duyệt chỉ tô đậm khi không có lệnh lỗi và có file.
 - Guard: luật `{match, step}` chỉ mở khi bước cổng có tên khớp `step` đang chạy; luật chỉ có regex thì cổng nào cũng mở. Holysheet đang bật.
 - `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
 
@@ -31,7 +32,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 170/170.
+- `npm test`: 174/174.
 - Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
 - Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
 - Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.

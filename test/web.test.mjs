@@ -92,6 +92,42 @@ test('history: tries newest first, a rejection reads as a rejection, every event
   for (const type of c.EVENT_TYPES) if (!runOnly.includes(type)) assert.ok(w.EVENT_LABELS[type], type);
 });
 
+test('feed: newest first, every event has a label and an icon, nothing said twice', () => {
+  const rows = w.feed(gate);
+  assert.deepEqual([rows.length, rows[0].seq, rows.at(-1).seq], [gate.events.length, 10, 1]);
+  assert.deepEqual([rows[0].label, rows[0].title, rows[0].text], ['Xin duyệt', 'Đưa bản sửa lên prod', null]);
+  assert.equal(rows[1].text, 'Không. Dặn: Thêm cách quay lại bản cũ đã');
+  assert.deepEqual([rows.at(-1).label, rows.at(-1).step, rows.at(-1).text], ['Tạo run', null, null]);
+  for (const type of c.EVENT_TYPES) {
+    assert.ok(w.EVENT_LABELS[type] ?? w.RUN_EVENT_LABELS[type], type);
+    assert.ok(w.EVENT_ICONS[type], type);
+  }
+  const gone = w.feed({ ...gate, steps: [] })[0];
+  assert.deepEqual([gone.step, gone.title], [null, 's4']); // a removed step has a name but nothing to open
+});
+
+test('side list: the runs that wait for the owner come first, no empty group', () => {
+  assert.deepEqual(w.groupRuns(runs).map((g) => [g.name, g.runs.map((r) => r.id)]),
+    [['Chờ bạn', ['r7k2', 'r5p1']], ['Đang chạy', ['r3m9']], ['Đã đóng', ['r1x8']]]);
+  assert.deepEqual(w.groupRuns([]), []);
+  assert.deepEqual([w.projectName('/Users/me/code/shop/'), w.projectName(null)], ['shop', '']);
+});
+
+test('time spent ends when the run ends, not at a later change', () => {
+  const run = { status: 'done', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T09:00:00Z', events: [{ type: 'finish', at: '2026-01-01T01:00:00Z' }] };
+  assert.equal(w.spent(run, 0), 36e5);
+  assert.equal(w.spent({ ...run, status: 'active', events: [] }, Date.parse('2026-01-01T02:00:00Z')), 72e5);
+});
+
+test('failed commands before a gate: the latest run of a command counts', () => {
+  const file = (cmd, exit, source = 'run') => ({ cmd, exit, source });
+  const failed = (...files) => w.failedCommands({ steps: [{ files }] });
+  assert.deepEqual(failed(file('npm test', 1), file('npm test', 0)), []);
+  assert.deepEqual(failed(file('npm test', 0), file('npm test', 1), file('lint', 0)), ['npm test']);
+  assert.deepEqual(failed(file('kill', null)), ['kill']); // stopped by a signal
+  assert.deepEqual(failed(file(null, null, 'file')), []);
+});
+
 test('evidence: only http and https become links, no text is lost', () => {
   const hrefs = (text) => {
     const parts = w.linkParts(text);
