@@ -200,6 +200,7 @@ export const ERRORS = Object.freeze({
   E_AGENT_REF: e(2, 409, 'mô tả agent phải là "[{ref}] Tên ngắn"'),
   E_AGENT_NAME: e(2, 409, '{ref}: đang có agent "{agent}", đặt tên khác'),
   E_GUARD: e(2, 409, 'lệnh bị chặn bởi /{pattern}/: chạy wf start <bước cổng duyệt> bằng lệnh riêng trước (phiên mới: wf take <run> đã)'),
+  E_GUARD_STEP: e(2, 409, 'lệnh bị chặn bởi /{pattern}/: chỉ mở khi bước cổng có tên khớp /{step}/ đang chạy. Tới bước đó thì wf start nó bằng lệnh riêng trước (phiên mới: wf take <run> đã)'),
   E_GUARD_DOWN: e(2, 503, 'lệnh bị chặn bởi /{pattern}/: không hỏi được server, chạy wf status rồi thử lại'),
   E_GUARD_CONFIG: e(2, 409, '.stepgate.json hỏng: {what}. Sửa file rồi thử lại'),
   E_SETTINGS: e(2, 409, '{file}: JSON hỏng, sửa tay rồi chạy lại'),

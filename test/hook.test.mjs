@@ -384,6 +384,46 @@ test('client guard: when nothing is printed', async () => {
   });
 });
 
+test('guard with a step: only the gate the owner approved for it opens the command', () => {
+  const guard = (steps, gateName) => handleHook({ mode: 'guard', pattern: 'gh', step: gateName, active: [{ run: makeRun({ steps }), delivered: [] }], mem: null, now: NOW, payload: { session_id: S } });
+  const build = step('s5', { gate: true, title: 'Build release APK' });
+  const ship = (over) => step('s7', { gate: true, title: 'Tag và phát hành', ...over });
+  assert.match(denied(guard([build, ship({ status: 'pending' })], 'phát hành'), 'E_GUARD_STEP'), /\/phát hành\//);
+  quiet(guard([build, ship()], 'PHÁT HÀNH'));
+  quiet(guard([ship()], 'phát hành'.normalize('NFD')));
+  denied(guard([ship({ gate: false })], 'phát hành'), 'E_GUARD_STEP');
+  quiet(guard([build], null));
+});
+
+test('client guard: a line continuation does not hide a command', async () => {
+  const env = { CLAUDE_PROJECT_DIR: project({ guard: ['git\\s+-C \\S+ push'] }), WF_PORT: '1' };
+  for (const command of ['git -C . push', 'git \\\n -C . push', 'git -C . pu\\\nsh']) {
+    assert.match(JSON.stringify(await hook('guard', bash(command), env)), /E_GUARD_DOWN/, command);
+  }
+  assert.equal(await hook('guard', bash('git \\\n status'), env), null);
+});
+
+test('client guard: every matching rule is asked, one closed rule is enough to deny', async () => {
+  const dir = project({ guard: ['push', { match: 'push.*v\\d', step: 'phát hành' }] });
+  const reply = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'E_GUARD_STEP x' } };
+  const seen = [];
+  const answer = (req, res) => {
+    let text = '';
+    req.on('data', (d) => { text += d; }).on('end', () => {
+      const body = JSON.parse(text);
+      seen.push([body.pattern, body.step]);
+      res.end(JSON.stringify({ ok: true, reply: body.step ? reply : null }));
+    });
+  };
+  const server = createServer(answer).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const env = { CLAUDE_PROJECT_DIR: dir, WF_PORT: String(server.address().port) };
+  assert.deepEqual(await hook('guard', bash('git push origin v1'), env), reply);
+  assert.equal(await hook('guard', bash('git push'), env), null);
+  server.close();
+  assert.deepEqual(seen, [['push', null], ['push.*v\\d', 'phát hành'], ['push', null]]);
+});
+
 test('client guard: denies, and fails closed', async () => {
   const env = { CLAUDE_PROJECT_DIR: project({ guard: ['npm publish', 'deploy.*prod'] }) };
   const reply = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'E_GUARD x' } };
@@ -400,7 +440,7 @@ test('client guard: denies, and fails closed', async () => {
 });
 
 test('client guard: broken config denies every command except wf', async () => {
-  for (const config of ['{broken', '[]', 'null', { guard: 'deploy' }, { guard: [1] }, { guard: ['ok', '('] }]) {
+  for (const config of ['{broken', '[]', 'null', { guard: 'deploy' }, { guard: [1] }, { guard: ['ok', '('] }, { guard: [{ match: 'a', step: '(' }] }, { guard: [{ match: 'a', stp: 'b' }] }, { guard: [{ step: 'b' }] }, { guard: [{ match: 'a', step: '' }] }, { guard: [null] }]) {
     const env = { CLAUDE_PROJECT_DIR: project(config) };
     assert.match(reasonOf(await hook('guard', bash('ls'), env)), /^E_GUARD_CONFIG /, JSON.stringify(config));
     assert.equal(await hook('guard', bash('wf status'), env), null);

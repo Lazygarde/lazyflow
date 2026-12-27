@@ -335,16 +335,17 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     }
   }
 
-  async function hook({ mode, payload, pattern }) {
+  async function hook({ mode, payload, pattern, step }) {
     if (mode !== 'event' && mode !== 'guard') throw new WfError('E_TYPE', { field: 'mode', need: 'event hoặc guard' });
     if (payload === null || typeof payload !== 'object') throw new WfError('E_TYPE', { field: 'payload', need: '{...}' });
     nullOr(pattern, 'string', 'pattern', 'chữ');
+    nullOr(step, 'string', 'step', 'chữ');
     handleHook ??= (await import('./hook-server.mjs')).handleHook;
     const project = payload.hook_event_name === 'SessionStart' && typeof payload.cwd === 'string' && payload.cwd ? await projectOf(payload.cwd) : null;
     return store.enqueue(async () => {
       const flows = project === null ? [] : store.flows(project).map(flowName);
       const active = store.all().filter((e) => e.run.status === 'active').map((e) => ({ run: e.run, delivered: e.meta.delivered }));
-      const result = handleHook({ mode, payload, pattern: pattern ?? null, active, flows, mem: hookMemory, now: now() });
+      const result = handleHook({ mode, payload, pattern: pattern ?? null, step: step ?? null, active, flows, mem: hookMemory, now: now() });
       await applyHookCommands(result.commands);
       hookMemory = result.mem;
       return { ok: true, reply: result.reply };

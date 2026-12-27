@@ -28,7 +28,7 @@ function trimPayload(p) {
   };
 }
 
-/** The `guard` list of <dir>/.stepgate.json as [{source, re}]; [] when there is none. Throws E_GUARD_CONFIG. */
+/** The `guard` list of <dir>/.stepgate.json as [{source, re, step}]; step = which gate opens it, null = any; [] when there is none. Throws E_GUARD_CONFIG. */
 export function readGuard(dir) {
   const bad = (what) => new WfError('E_GUARD_CONFIG', { what });
   let text;
@@ -42,11 +42,17 @@ export function readGuard(dir) {
   try { config = JSON.parse(text); } catch { throw bad('sai JSON'); }
   if (config === null || typeof config !== 'object' || Array.isArray(config)) throw bad('cần {"guard": [...]}');
   if (config.guard === undefined) return [];
-  if (!Array.isArray(config.guard) || !config.guard.every((s) => typeof s === 'string' && s)) {
-    throw bad('guard cần danh sách regex');
+  const isText = (s) => typeof s === 'string' && s !== '';
+  const rules = Array.isArray(config.guard) ? config.guard.map((g) => (typeof g === 'string' ? { match: g } : g)) : [null];
+  // An unknown key is an error: a misspelled "step" would let any gate open the command.
+  const known = (g) => g !== null && typeof g === 'object' && Object.keys(g).every((k) => k === 'match' || k === 'step');
+  if (!rules.every((g) => known(g) && isText(g.match) && (g.step === undefined || isText(g.step)))) {
+    throw bad('guard cần danh sách regex hoặc {"match": regex, "step": regex}');
   }
-  return config.guard.map((source) => {
-    try { return { source, re: new RegExp(source, 'i') }; } catch { throw bad(`regex sai: ${source}`); }
+  const compile = (source) => { try { return new RegExp(source, 'i'); } catch { throw bad(`regex sai: ${source}`); } };
+  return rules.map(({ match, step = null }) => {
+    if (step !== null) compile(step);
+    return { source: match, re: compile(match), step };
   });
 }
 
@@ -104,13 +110,17 @@ async function onGuard({ stdin, env, signal }) {
   const guards = dir ? readGuard(dir) : null;
   if (guards?.length === 0) return null;
   if (!guards || typeof command !== 'string') throw new WfError('E_JSON', { what: 'payload của hook' });
-  const hit = guards.find(({ re }) => re.test(command)); // the full command, before any trimming
-  if (!hit) return null;
-  try {
-    return await askServer({ mode: 'guard', payload: trimPayload(p), pattern: hit.source }, env, signal);
-  } catch {
-    throw new WfError('E_GUARD_DOWN', { pattern: hit.source });
+  // The full command, before any trimming, also as the shell reads it: backslash + newline joins the lines.
+  const joined = command.replace(/\\\r?\n/g, '');
+  const hits = guards.filter(({ re }) => re.test(command) || re.test(joined));
+  for (const { source, step } of hits) { // every rule must be open
+    let reply;
+    try { reply = await askServer({ mode: 'guard', payload: trimPayload(p), pattern: source, step }, env, signal); } catch {
+      throw new WfError('E_GUARD_DOWN', { pattern: source });
+    }
+    if (reply !== null) return reply;
   }
+  return null;
 }
 
 const deny = (reason) => ({

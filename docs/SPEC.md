@@ -22,7 +22,7 @@ Functions that cross borders (exact names, all named exports):
 // A, src/server.mjs. port 0 = any free port. Tests of B and C may use it with a temporary home.
 startServer({ home, port }) -> Promise<{ url, port, close(): Promise<void> }>
 // C, src/hook-server.mjs. Pure and synchronous: no clock, no I/O. Section 8.
-handleHook({ mode, payload, pattern, active, flows, mem, now }) -> { commands, reply, mem }
+handleHook({ mode, payload, pattern, step, active, flows, mem, now }) -> { commands, reply, mem }
 // C, src/hook-client.mjs. Never throws, always resolves to exit code 0. mode: 'event' | 'guard'.
 runHook({ mode, stdin, stdout, env }) -> Promise<0>
 // C, src/install.mjs. project: absolute path. Prints by itself, resolves to an exit code, throws WfError.
@@ -128,7 +128,7 @@ This is a process gate, not a security boundary. Any local program can forge `Or
 | GET `/api/events` | SSE. `data: {"seq":42,"run":"r7k2"}` after every write, `{"flow":id,"n":4}` after a flow write; comment `: ping` each `SSE_PING_MS`; `retry: 1000`. No replay: refetch on every `open` |
 | POST `/api/cmd` | in `{id, cmd, args, session, cwd}`, out `{ok: true, exit: 0 or 3, lines: [string], data}` |
 | POST `/api/decisions/:id/answer` | in `{id, option, note}` (int or null, string or null), out `{ok: true, data: {decision}}` |
-| POST `/api/hook` | in `{mode, payload, pattern}`, out `{ok: true, reply}` |
+| POST `/api/hook` | in `{mode, payload, pattern, step?}`, out `{ok: true, reply}` |
 | GET `/` `/app.js` `/style.css` `/src/contract.mjs` | `web/index.html`, `web/app.js`, `web/style.css`, the contract module. `/favicon.ico`: 204 |
 
 `id` is a request id (`REQUEST_ID_RE`, `crypto.randomUUID()`), a new one per user action, the same one on resend.
@@ -180,7 +180,7 @@ Exit codes `EXIT`: 0 ok, 2 rule or input, 3 waiting for the owner, 4 server. Res
 - Start: every command except serve, stop, guide, install, uninstall, hook, --help first asks `/health`. Refused: spawn `process.execPath bin/wf.mjs serve` detached, output to `server.log`, poll for `START_WAIT_MS`, else `E_DOWN`. `EPERM` or `EACCES` on connect: `E_SANDBOX`, start nothing. Not our app: `E_PORT`. Other `home`: `E_HOME`. Refused, but the pid of `server.lock` answers for this home on another port: `E_OTHER_PORT` (also `stop`). Other `v`: `E_VERSION`.
 - A lost connection resends the same request id once. `wait` loops over long polls without limit, starts the server again when it is gone, and may be called again at any time.
 
-Error codes (messages in `ERRORS`). Input: `E_USAGE E_JSON E_CMD E_TYPE E_EMPTY E_LINE E_LONG E_COUNT E_ID E_REF E_NEED_TRY E_OPTION E_DUP E_DEP E_CYCLE`. Missing: `E_NO_RUN E_NO_STEP E_NO_DECISION E_NO_AGENT E_ROUTE`. Rules: `E_RUN_CLOSED E_OLD_TRY E_STATE E_DEPS E_OPEN E_NEED_NOTE E_STALE E_BUSY E_UNFINISHED E_REV E_LOCKED E_GATE_KEPT E_ID_USED E_ANSWERED E_VOID`. Hooks, install: `E_AGENT_REF E_AGENT_NAME E_GUARD E_GUARD_DOWN E_GUARD_CONFIG E_SETTINGS E_SKILL E_CONFIRM`. HTTP: `E_HOST E_ORIGIN E_HEADER E_OWNER E_BODY`. Server: `E_DOWN E_SANDBOX E_PORT E_HOME E_OTHER_PORT E_VERSION E_INTERNAL`.
+Error codes (messages in `ERRORS`). Input: `E_USAGE E_JSON E_CMD E_TYPE E_EMPTY E_LINE E_LONG E_COUNT E_ID E_REF E_NEED_TRY E_OPTION E_DUP E_DEP E_CYCLE`. Missing: `E_NO_RUN E_NO_STEP E_NO_DECISION E_NO_AGENT E_ROUTE`. Rules: `E_RUN_CLOSED E_OLD_TRY E_STATE E_DEPS E_OPEN E_NEED_NOTE E_STALE E_BUSY E_UNFINISHED E_REV E_LOCKED E_GATE_KEPT E_ID_USED E_ANSWERED E_VOID`. Hooks, install: `E_AGENT_REF E_AGENT_NAME E_GUARD E_GUARD_STEP E_GUARD_DOWN E_GUARD_CONFIG E_SETTINGS E_SKILL E_CONFIRM`. HTTP: `E_HOST E_ORIGIN E_HEADER E_OWNER E_BODY`. Server: `E_DOWN E_SANDBOX E_PORT E_HOME E_OTHER_PORT E_VERSION E_INTERNAL`.
 
 ## 8. Claude Code hooks (C)
 
@@ -189,9 +189,9 @@ Field names checked against the hooks reference (code.claude.com/docs/en/hooks) 
 **hook-client.** Reads the payload from stdin, builds the trimmed payload, posts to `/api/hook`, prints `JSON.stringify(reply)` when `reply` is not null. Own deadline `HOOK_DEADLINE_MS`. Never starts the server. Mode `event`: any error means no output, except SessionStart: the fixed rule lines plus one that names `wf status` (`offlineStart`), since the server is often down when a session starts. A `PreToolUse` without `agent_id` whose tool is not `Agent` ends at once, without HTTP.
 Trimmed payload (missing = null): `{session_id, cwd, hook_event_name, source, tool_name, tool_use_id, agent_id, agent_type, stop_hook_active, background_tasks, tool_input: {description, subagent_type, command, file_path, pattern, url, query, task_id}, tool_response: {status, agentId}}`; each `tool_input` text is cut to 300 characters.
 
-**Guard (mode `guard`, PreToolUse of Bash).** Reads `.stepgate.json` in `CLAUDE_PROJECT_DIR`, else payload `cwd`: `{"guard": ["regex", ...]}`, compiled with flag `i`, tested on the full command.
+**Guard (mode `guard`, PreToolUse of Bash).** Reads `.stepgate.json` in `CLAUDE_PROJECT_DIR`, else payload `cwd`: `{"guard": ["regex" or {"match": "regex", "step": "regex"}, ...]}` (other keys: `E_GUARD_CONFIG`), compiled with flag `i`, tested on the full command.
 - No file, no `guard` key, or no match: no output. Command matches `WF_ONLY_RE` (reporting commands, never `wf run`): no output. Broken JSON or regex: deny every command, `E_GUARD_CONFIG`.
-- Match: ask the server with `pattern` = the matching regex. Any error or deadline: deny, `E_GUARD_DOWN`. `handleHook` returns null when an active run of this session has a step with `gate` true and status running (a gated step only runs after approval), else deny, `E_GUARD`.
+- Tested as written and with `\` + newline removed, as the shell reads it. Match: ask the server for each matching rule, with `pattern` and `step`; every one must be open. With `step`, only a running gate whose title matches opens it (`E_GUARD_STEP`): the title is what the owner approved. Any error or deadline: deny, `E_GUARD_DOWN`. `handleHook` returns null when an active run of this session has a step with `gate` true and status running (a gated step only runs after approval), else deny, `E_GUARD`.
 
 **handleHook.** Called inside the server's write queue, so `active` cannot be stale.
 - `active`: `[{run, delivered}]`, all active runs (stored form). `now`: ISO string. `pattern`: string or null. `mem`: starts as `{held: {}}`, kept in server memory only; `held[agent_id] = {stopped: boolean, doing: string|null, at}`; entries older than `HELD_MS` are dropped on every call.

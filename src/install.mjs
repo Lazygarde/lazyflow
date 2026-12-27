@@ -214,7 +214,7 @@ export async function install({ project, yes = false, stdin = process.stdin, std
   }
   stdout.write(guards.length
     ? `guard: bật, ${guards.length} regex\n`
-    : 'guard: tắt. Bật: viết .stepgate.json {"guard": ["regex"]}, chạy lại wf install\n');
+    : 'guard: tắt. Bật: viết .stepgate.json {"guard": [{"match": "regex", "step": "tên bước"}]}, chạy lại wf install\n');
   if (!onPath(env)) stdout.write(`chưa có lệnh wf, chạy: ln -s ${quote(join(ROOT, 'bin/wf.mjs'))} ~/.local/bin/wf\n`);
   return 0;
 }

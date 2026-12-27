@@ -52,10 +52,10 @@ Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent l
 Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:
 
 ```json
-{"guard": ["deploy.*prod", "npm publish"]}
+{"guard": [{"match": "npm publish", "step": "phát hành"}, "deploy.*prod"]}
 ```
 
-- Lệnh khớp regex chỉ chạy được khi một bước cổng duyệt đang chạy.
+- Lệnh khớp `match` chỉ chạy được khi bước cổng có tên khớp `step` đang chạy. Chỉ ghi regex: cổng nào cũng mở được, nên việc có nhiều cổng thì ghi `step`.
 - Server tắt hoặc file hỏng: lệnh bị chặn, không lọt.
 - Tắt guard: xoá `guard` trong file, chạy lại `wf install`.
 - Chuyển thư mục stepgate: chạy lại `wf install`. Nếu không, project có guard bị chặn mọi lệnh Bash.

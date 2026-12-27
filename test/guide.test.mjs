@@ -66,6 +66,6 @@ test('SKILL.md: frontmatter, mark, size', () => {
 
 test('README.md: size and example guard', () => {
   assert.ok(lineCount(readme) <= 90);
-  for (const [, block] of readme.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(block).guard.forEach((re) => new RegExp(re, 'i'));
+  for (const [, block] of readme.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(block).guard.forEach((g) => [g.match ?? g, g.step ?? ''].forEach((re) => new RegExp(re, 'i')));
   for (const word of ['wf install', 'wf uninstall', 'wf ui', '.stepgate.json', 'codex', 'pi', 'không phải lớp bảo mật', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
 });

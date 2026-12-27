@@ -86,7 +86,7 @@ function answerLine(d) {
   return `${text} (${d.q})`;
 }
 
-export function handleHook({ mode, payload, pattern, active, flows = [], mem, now }) {
+export function handleHook({ mode, payload, pattern, step: gateName = null, active, flows = [], mem, now }) {
   const p = payload ?? {};
   const runs = active.map((a) => a.run);
   const mine = p.session_id ? runs.filter((r) => r.session === p.session_id) : [];
@@ -113,8 +113,10 @@ export function handleHook({ mode, payload, pattern, active, flows = [], mem, no
   };
 
   if (mode === 'guard') {
-    const open = mine.some((run) => run.steps.some((s) => s.gate && isRunning(s)));
-    return out(open ? null : denyReply(new WfError('E_GUARD', { pattern })));
+    // The title is what the owner read when approving, so the title decides what the approval opens.
+    const named = new RegExp((gateName ?? '').normalize('NFC'), 'i');
+    const open = mine.some((run) => run.steps.some((s) => s.gate && isRunning(s) && named.test(s.title)));
+    return out(open ? null : denyReply(gateName === null ? new WfError('E_GUARD', { pattern }) : new WfError('E_GUARD_STEP', { pattern, step: gateName })));
   }
   if (mode !== 'event') return out();
 
