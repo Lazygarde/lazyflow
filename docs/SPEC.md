@@ -174,10 +174,10 @@ Exit codes `EXIT`: 0 ok, 2 rule or input, 3 waiting for the owner, 4 server. Res
 | `wf brief <ref> [--as N]` | `Việc: <ref> <title>` / `Đạt khi: <accept>` / `Mục tiêu: <goal>` / `Đã có s1: <note> (<evidence>)` per dep / `Đã chốt: <q> <answer>` per answered ask of the step and its deps / an order to do this step only, until it is finished, then the `wf agent start, doing, done`, `wf note` and `wf ask` calls with the full ref and the name (`<tên>` without `--as`), `LIMITS` of `doing` and `note`. A worker never calls `wf done`: the one who started the step checks and closes it |
 | `wf finish <run> [--keep \| --no-flow T]`, `wf cancel <run> --reason T` | `r7k2 xong`, `r7k2 đã huỷ` |
 | `wf ui [run]`, `wf serve`, `wf stop`, `wf guide` | opens and prints the url; runs in the foreground; SIGTERM to the `/health` pid; `guideText()` |
-| `wf install\|uninstall [--project dir] [--yes]` | section 9. Default dir: the current one |
+| `wf install\|uninstall [--agent claude\|antigravity] [--project dir] [--yes]` | section 9. Default dir: the current one |
 
 - Lines without content are left out. Several refs are joined with `, `. Without a try, `brief` uses the current one.
-- `bin/wf.mjs` starts with `#!/usr/bin/env node`, has mode 0755 and works through a symlink. Bad call: `E_USAGE`. Broken JSON: `E_JSON`. `wf --help`: usage, exit 0. `wf hook [guard]` calls `runHook` (for tests by hand). CLI envelope: `session` = env `CLAUDE_CODE_SESSION_ID` or null, `cwd` = `process.cwd()`.
+- `bin/wf.mjs` starts with `#!/usr/bin/env node`, has mode 0755 and works through a symlink. Bad call: `E_USAGE`. Broken JSON: `E_JSON`. `wf --help`: usage, exit 0. `wf hook [guard]` calls `runHook` (for tests by hand). CLI envelope: `session` = `sessionOf(env)`: `ANTIGRAVITY_CONVERSATION_ID`, else `CLAUDE_CODE_SESSION_ID`, else null, `cwd` = `process.cwd()`.
 - Start: every command except serve, stop, guide, install, uninstall, hook, --help first asks `/health`. Refused: spawn `process.execPath bin/wf.mjs serve` detached, output to `server.log`, poll for `START_WAIT_MS`, else `E_DOWN`. `EPERM` or `EACCES` on connect: `E_SANDBOX`, start nothing. Not our app: `E_PORT`. Other `home`: `E_HOME`. Refused, but the pid of `server.lock` answers for this home on another port: `E_OTHER_PORT` (also `stop`). Other `v`: `E_VERSION`.
 - A lost connection resends the same request id once. `wait` loops over long polls without limit, starts the server again when it is gone, and may be called again at any time.
 
@@ -218,7 +218,7 @@ Known limit: a foreground subagent's id is only known when it ends, so its `doin
 
 ## 9. Install, skill, guide (C)
 
-`install` prints the change as a diff, asks `Ghi? (y/N)` on a TTY or needs `--yes` (`E_CONFIRM`), then writes `<project>/.claude/settings.local.json` (temp + rename, 2 spaces) and copies `skill/SKILL.md` to `<project>/.claude/skills/wf/SKILL.md`. Broken JSON: `E_SETTINGS`, nothing written. Second run: `đã cài rồi`, no change. Project equal to the home folder: `E_USAGE`, because that is `~/.claude`.
+Below: Claude Code. `--agent antigravity`: `ANTIGRAVITY.md`. `install` prints the change as a diff, asks `Ghi? (y/N)` on a TTY or needs `--yes` (`E_CONFIRM`), then writes `<project>/.claude/settings.local.json` (temp + rename, 2 spaces) and copies `skill/SKILL.md` to `<project>/.claude/skills/wf/SKILL.md`. Broken JSON: `E_SETTINGS`, nothing written. Second run: `đã cài rồi`, no change. Project equal to the home folder: `E_USAGE`, because that is `~/.claude`.
 Merged entries, `<root>` = absolute stepgate folder. The guard entry (`onFailure`) is installed only when `<project>/.stepgate.json` has a non-empty `guard` list at install time; otherwise install prints one line saying how to turn it on (write the file, run `wf install` again). Each install adds or removes the guard entry to match the file; a broken file: `E_GUARD_CONFIG`, nothing written. Reason: a broken guard must not block Bash in a project that never asked for one.
 
 ```json

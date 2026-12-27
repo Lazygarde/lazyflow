@@ -1,4 +1,4 @@
-// Runs on every Claude Code hook event: trims the payload, asks the server, prints its reply.
+// Runs on every hook event of Claude Code, or of Antigravity (translated by antigravity.mjs): trims the payload, asks the server, prints its reply.
 // Always exits 0. Mode "event" fails open (no output; SessionStart: the fixed rules), mode "guard" fails closed (prints a deny).
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -90,8 +90,9 @@ async function askServer(body, env, signal) {
   return reply;
 }
 
-async function onEvent({ stdin, env, signal }) {
-  const p = await readJson(stdin, signal);
+async function onEvent({ read, env, signal }) {
+  const p = await read();
+  if (p === null) return null;
   if (p.hook_event_name === 'PreToolUse' && !p.agent_id && p.tool_name !== 'Agent') return null;
   try {
     return await askServer({ mode: 'event', payload: trimPayload(p), pattern: null }, env, signal);
@@ -101,12 +102,12 @@ async function onEvent({ stdin, env, signal }) {
   }
 }
 
-async function onGuard({ stdin, env, signal }) {
+async function onGuard({ read, env, project, signal }) {
   let p = null;
-  try { p = await readJson(stdin, signal); } catch { /* handled below */ }
+  try { p = await read(); } catch { /* handled below */ }
   const command = p?.tool_input?.command;
   if (typeof command === 'string' && WF_ONLY_RE.test(command)) return null;
-  const dir = env[ENV.project] || p?.cwd;
+  const dir = project || env[ENV.project] || p?.cwd;
   const guards = dir ? readGuard(dir) : null;
   if (guards?.length === 0) return null;
   if (!guards || typeof command !== 'string') throw new WfError('E_JSON', { what: 'payload của hook' });
@@ -127,18 +128,25 @@ const deny = (reason) => ({
   hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
 });
 
-export async function runHook({ mode, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
+/** `agent` 'antigravity' also gives the `project` folder: its hooks run in .agents and its cwd may be anywhere. */
+export async function runHook({ mode, agent = 'claude', project = null, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), HOOK_DEADLINE_MS);
   const signal = deadline.signal;
   let reply = null;
+  const other = agent === 'antigravity' ? await import('./antigravity.mjs') : null; // loaded late: Claude Code never needs it
+  const read = async () => {
+    const payload = await readJson(stdin, signal);
+    return other ? other.fromAntigravity(payload) : payload;
+  };
   try {
-    reply = mode === 'guard' ? await onGuard({ stdin, env, signal }) : await onEvent({ stdin, env, signal });
+    reply = mode === 'guard' ? await onGuard({ read, env, project, signal }) : await onEvent({ read, env, signal });
   } catch (err) {
     if (mode === 'guard') reply = deny((err instanceof WfError ? err : new WfError('E_GUARD_DOWN', { pattern: '?' })).message);
   } finally {
     clearTimeout(timer);
   }
+  if (other) reply = other.toAntigravity(reply);
   if (reply !== null) {
     await new Promise((resolve) => {
       stdout.once?.('error', resolve);
@@ -152,4 +160,4 @@ function isMain() {
   if (!process.argv[1]) return false;
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
 }
-if (isMain()) process.exit(await runHook({ mode: process.argv[2] }));
+if (isMain()) process.exit(await runHook({ mode: process.argv[2], agent: process.argv[3], project: process.argv[4] }));

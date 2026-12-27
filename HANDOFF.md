@@ -34,13 +34,15 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Trang web | `web/` |
 | App macOS | `mac/main.swift`, `mac/build.sh` (`npm run app`) |
 | Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
+| Antigravity | `src/antigravity.mjs`, `skill/antigravity.md`, `docs/ANTIGRAVITY.md` |
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 190/190.
+- `npm test`: 198/198.
 - Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
 - Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
 - Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.
+- Antigravity: đã chạy thật bằng `agy` 1.6.4 trên dự án tạm: tự tạo run, subagent, từ chối rồi duyệt cổng, lưu flow, guard chặn làm tắt, Stop chặn dừng. App và IDE chưa thử.
 - Chưa thử: chờ chốt nhiều giờ, `pi`, Safari/Firefox, việc 1-2 bước có bị tạo run thừa không.
 - Hạn chế đã biết:
   - File chứng minh có làm, không chứng minh làm đúng: agent vẫn chọn lệnh và ảnh nào để nộp.

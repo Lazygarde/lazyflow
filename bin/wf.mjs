@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ENV, EXIT, WfError, clip, flowKey, parseRef } from '../src/contract.mjs';
+import { EXIT, WfError, clip, flowKey, parseRef, sessionOf } from '../src/contract.mjs';
 import { briefLines, connect, exitOf, fileLine, findServer, runningRef, settings, statusHead, statusLines, waitLines } from '../src/client.mjs';
 
 const { env, stdin, stdout, stderr } = process;
@@ -32,7 +32,7 @@ const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, ch�
   wf flow save <run> [-f file]             JSON {why, steps, base}: lưu flow cho lần sau
   wf cancel <run> --reason T
   wf ui [run] | wf serve | wf stop | wf guide
-  wf install|uninstall [--project dir] [--yes]
+  wf install|uninstall [--agent claude|antigravity] [--project dir] [--yes]
 ref = run/bước.lần, ví dụ r7k2/s3.2. Thêm --json để in JSON gốc.
 Thoát: 0 xong, 2 sai luật hoặc sai cách gọi, 3 chờ chủ, 4 lỗi server.
 `;
@@ -61,8 +61,8 @@ const CALLS = {
   serve: { pos: [0, 0] },
   stop: { pos: [0, 0] },
   guide: { pos: [0, 0] },
-  install: { pos: [0, 0], opts: { '--project': false }, flags: ['--yes'] },
-  uninstall: { pos: [0, 0], opts: { '--project': false }, flags: ['--yes'] },
+  install: { pos: [0, 0], opts: { '--project': false, '--agent': false }, flags: ['--yes'] },
+  uninstall: { pos: [0, 0], opts: { '--project': false, '--agent': false }, flags: ['--yes'] },
   hook: { pos: [0, 1] },
 };
 
@@ -184,7 +184,7 @@ const LOCAL = {
     const list = await client.get('/api/runs');
     if (call.json || list.status !== 200) return show(call, list, null);
     const active = list.body.runs.filter((r) => r.status === 'active');
-    const mine = active.filter((r) => r.session !== null && r.session === env[ENV.session]);
+    const mine = active.filter((r) => r.session !== null && r.session === sessionOf(env));
     for (const r of mine) {
       const exit = show(call, await client.get(runPath(r.id)), statusLines);
       if (exit !== EXIT.ok) return exit;
@@ -274,7 +274,7 @@ const LOCAL = {
 };
 for (const name of ['install', 'uninstall']) {
   LOCAL[name] = async ({ opts }) => (await import('../src/install.mjs'))[name]({
-    project: resolve(opts['--project'] ?? '.'), yes: opts['--yes'] === true, stdin, stdout, env,
+    project: resolve(opts['--project'] ?? '.'), yes: opts['--yes'] === true, agent: opts['--agent'], stdin, stdout, env,
   });
 }
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   APP, DEFAULT_PORT, ENV, ERRORS, EXIT, FILES_MAX, HEADER, HOST, LIMITS, PROTOCOL, START_WAIT_MS, WAIT_MAX_S, WfError,
-  checkText, deriveSteps, formatRef, hasRoom, parseRef, proofGap, reopenReason,
+  checkText, deriveSteps, formatRef, hasRoom, parseRef, proofGap, reopenReason, sessionOf,
 } from './contract.mjs';
 import { homeFromEnv, logPath, makeHome } from './store.mjs';
 
@@ -131,7 +131,7 @@ export async function connect(env) {
     get: (path) => send({ path }),
     command: (cmd, args) => send({
       method: 'POST', path: '/api/cmd',
-      body: { id: randomUUID(), cmd, args, session: env[ENV.session] || null, cwd: process.cwd() },
+      body: { id: randomUUID(), cmd, args, session: sessionOf(env), cwd: process.cwd() },
     }),
     upload: (ref, { bytes, meta }) => send({ method: 'POST', path: `/api/files?meta=${encodeURIComponent(JSON.stringify({ ref, ...meta }))}`, body: bytes }),
     /** Long polls until the decision is closed or `max` seconds are over (null = no limit). */

@@ -9,8 +9,11 @@ export const ENV = Object.freeze({
   home: 'WF_HOME',
   port: 'WF_PORT',
   session: 'CLAUDE_CODE_SESSION_ID',
+  conversation: 'ANTIGRAVITY_CONVERSATION_ID',
   project: 'CLAUDE_PROJECT_DIR',
 });
+/** Session of the agent that runs `wf`. Antigravity first: started from Claude Code, it inherits the other one. */
+export const sessionOf = (env) => env[ENV.conversation] || env[ENV.session] || null;
 export const HEADER = 'X-Stepgate'; // must be '1' on every POST
 
 // Text limits, in graphemes. Keys are the `field` argument of checkText.

@@ -1,19 +1,20 @@
 // wf install / wf uninstall: merges our hooks into <project>/.claude/settings.local.json and copies the skill.
+// Antigravity: the same for <project>/.agents/hooks.json, where all of ours sits under one key.
 // Everything is checked before the first write. Contract: docs/SPEC.md section 9.
 import {
   accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { HOOK_FILE, HOOK_TIMEOUT_S, SKILL_MARK, WfError } from './contract.mjs';
+import { APP, HOOK_FILE, HOOK_TIMEOUT_S, SKILL_MARK, WfError } from './contract.mjs';
 import { readGuard } from './hook-client.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const SETTINGS = '.claude/settings.local.json';
-const SKILL = '.claude/skills/wf/SKILL.md';
+const ANTIGRAVITY_TIMEOUT_S = 10; // it waits this long only when Node itself hangs: HOOK_DEADLINE_MS ends our own work
 const EVENTS = [
   ['PreToolUse', '*'], ['PostToolUse', '*'], ['PostToolUseFailure', 'Agent'],
   ['SessionStart'], ['UserPromptSubmit'], ['SubagentStart'], ['SubagentStop'], ['Stop'],
@@ -23,6 +24,8 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isOurs = (hook) => Array.isArray(hook?.args) && typeof hook.args[0] === 'string' && hook.args[0].endsWith(`/${HOOK_FILE}`);
 const readText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
 const toText = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
+const claudeSkill = () => readFileSync(join(ROOT, 'skill/SKILL.md'), 'utf8');
 
 /** The entries we want: [{event, group}], one hook per group. */
 function wantedEntries(withGuard) {
@@ -80,6 +83,65 @@ function parseSettings(text, file) {
   return value;
 }
 
+/** What differs between the agents. `wanted(old, {guard, project, env})` returns the new settings, `without(old)` those without us. */
+const AGENTS = {
+  claude: {
+    settings: '.claude/settings.local.json', skill: '.claude/skills/wf/SKILL.md', home: '.claude', open: 'mở phiên claude mới trong project',
+    parse: parseSettings, view: diffEntries, text: claudeSkill,
+    wanted: (old, { guard }) => withOurs(old, wantedEntries(guard)), without: withoutOurs,
+  },
+  antigravity: {
+    settings: '.agents/hooks.json', skill: '.agents/skills/wf/SKILL.md', home: '.gemini', open: 'mở hội thoại Antigravity mới trong project',
+    parse: parseHooks, view: diffHooks, text: () => claudeSkill() + readFileSync(join(ROOT, 'skill/antigravity.md'), 'utf8'),
+    wanted: (old, options) => {
+      const mine = antigravityHooks(options);
+      return isDeepStrictEqual(old[APP], mine) ? old : { ...old, [APP]: mine };
+    },
+    without: (old) => { if (!(APP in old)) return old; const { [APP]: _, ...rest } = old; return rest; },
+  },
+};
+
+/** An app has no shell PATH, so node is named in full: the link on PATH, since the real path changes with every version. */
+function nodePath(env) {
+  const found = (env.PATH ?? '').split(delimiter).filter(isAbsolute).map((dir) => join(dir, 'node')).find((file) => {
+    try { accessSync(file, constants.X_OK); return true; } catch { return false; }
+  });
+  return found ?? process.execPath;
+}
+
+/** Antigravity lets a call through when its hook crashes. The guard therefore ends with a plain `echo` of a refusal. */
+function antigravityHooks({ guard, project, env }) {
+  const call = (mode) => ({
+    type: 'command', timeout: ANTIGRAVITY_TIMEOUT_S,
+    command: [nodePath(env), join(ROOT, HOOK_FILE), mode, 'antigravity', project].map(quote).join(' '),
+  });
+  const down = quote(JSON.stringify({ decision: 'deny', reason: new WfError('E_GUARD_DOWN', { pattern: '?' }).message }));
+  const flat = [call('event')];
+  const every = { matcher: '*', hooks: flat };
+  const guards = guard ? [{ matcher: 'run_command', hooks: [{ ...call('guard'), command: `${call('guard').command} || echo ${down}` }] }] : [];
+  return { SessionStart: flat, PreInvocation: flat, PreToolUse: [every, ...guards], PostToolUse: [every], Stop: flat };
+}
+
+function parseHooks(text, file) {
+  if (text === null) return {};
+  let value;
+  try { value = JSON.parse(text); } catch { throw new WfError('E_SETTINGS', { file }); }
+  if (!isObject(value)) throw new WfError('E_SETTINGS', { file });
+  return value;
+}
+function diffHooks(before, after) {
+  const lines = ({ [APP]: mine = {} }) => Object.entries(mine).map(([event, list]) => `${event}: ${JSON.stringify(list)}`);
+  const [a, b] = [lines(before), lines(after)];
+  return [...a.filter((x) => !b.includes(x)).map((x) => `- ${x}`), ...b.filter((x) => !a.includes(x)).map((x) => `+ ${x}`)];
+}
+
+/** Our files that git would offer to commit: they hold paths of this computer. */
+function unignored(project, files) {
+  return files.filter((file) => {
+    try { execFileSync('git', ['check-ignore', '-q', file], { cwd: project, stdio: 'ignore' }); return false; } catch (err) { return err.status === 1; }
+  });
+}
+
 const isOurSkill = (text) => text.split(/\r?\n/).some((line) => line.trim() === SKILL_MARK);
 
 /** Changed lines of our own skill file, "+" or "-" (longest common subsequence). */
@@ -119,16 +181,18 @@ function realTarget(path) {
   return parent === path ? path : join(realTarget(parent), basename(path));
 }
 
-/** Absolute paths of the two files we may write. Refuses anything that ends up in ~/.claude. */
-function locate(project, env, name) {
+/** The agent and the absolute paths of the two files we may write. Refuses anything that ends up in the agent's own home folder. */
+function locate(project, env, name, agent = 'claude') {
+  if (!Object.hasOwn(AGENTS, agent)) throw new WfError('E_USAGE', { what: `${name} --agent ${agent}` });
+  const kind = AGENTS[agent];
   const home = realOrSame(env.HOME || homedir());
   const refuse = (what) => { throw new WfError('E_USAGE', { what }); };
   if (!existsSync(project) || !statSync(project).isDirectory()) refuse(`${name} --project ${project} (không phải thư mục)`);
   if (realpathSync(project) === home) refuse(`${name} ở thư mục home`);
-  const root = realOrSame(join(home, '.claude')) + sep;
-  const [settings, skill] = [SETTINGS, SKILL].map((path) => realTarget(join(project, path)));
-  if ([settings, skill].some((file) => file.startsWith(root))) refuse(`${name} vào ~/.claude`);
-  return { settings, skill };
+  const root = realOrSame(join(home, kind.home)) + sep;
+  const [settings, skill] = [kind.settings, kind.skill].map((path) => realTarget(join(project, path)));
+  if ([settings, skill].some((file) => file.startsWith(root))) refuse(`${name} vào ~/${kind.home}`);
+  return { kind, settings, skill };
 }
 
 function writeAtomic(file, text) {
@@ -173,13 +237,13 @@ async function apply(changes, { yes, stdin, stdout }) {
   }
 }
 
-function settingsChange(file, before, old, next) {
+function settingsChange({ kind, settings: file }, before, old, next) {
   if (next === old) return [];
   const empty = Object.keys(next).length === 0;
-  const view = diffEntries(old, next);
+  const view = kind.view(old, next);
   if (!view.length) view.push('(bỏ hook trùng)');
   if (before !== null && before.trimEnd() !== toText(old).trimEnd()) view.push('(cả file: định dạng lại, thụt 2 cách)');
-  return [{ file, name: SETTINGS, before, after: empty ? null : toText(next), dirs: 1, view }];
+  return [{ file, name: kind.settings, before, after: empty ? null : toText(next), dirs: 1, view }];
 }
 
 function onPath(env) {
@@ -190,44 +254,48 @@ function onPath(env) {
 
 const quote = (path) => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
 
-export async function install({ project, yes = false, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
-  const files = locate(project, env, 'wf install');
+export async function install({ project, agent, yes = false, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
+  const files = locate(project, env, 'wf install', agent);
+  const { kind } = files;
   const guards = readGuard(project);
   const before = readText(files.settings);
-  const old = parseSettings(before, files.settings);
-  const skill = readFileSync(join(ROOT, 'skill/SKILL.md'), 'utf8');
+  const old = kind.parse(before, files.settings);
+  const skill = kind.text();
   const oldSkill = readText(files.skill);
   if (oldSkill !== null && !isOurSkill(oldSkill)) throw new WfError('E_SKILL', { file: files.skill });
 
   const changes = [];
   if (oldSkill !== skill) {
     const view = oldSkill === null ? [`+ (file mới, ${skill.trimEnd().split('\n').length} dòng)`] : diffLines(oldSkill, skill);
-    changes.push({ file: files.skill, name: SKILL, before: oldSkill, after: skill, view });
+    changes.push({ file: files.skill, name: kind.skill, before: oldSkill, after: skill, view });
   }
-  changes.push(...settingsChange(files.settings, before, old, withOurs(old, wantedEntries(guards.length > 0))));
+  changes.push(...settingsChange(files, before, old, kind.wanted(old, { guard: guards.length > 0, project: realpathSync(project), env })));
 
   if (changes.length) {
     await apply(changes, { yes, stdin, stdout });
-    stdout.write('đã cài: mở phiên claude mới trong project\n');
+    stdout.write(`đã cài: ${kind.open}\n`);
   } else {
     stdout.write('đã cài rồi\n');
   }
   stdout.write(guards.length
     ? `guard: bật, ${guards.length} regex\n`
     : 'guard: tắt. Bật: viết .stepgate.json {"guard": [{"match": "regex", "step": "tên bước"}]}, chạy lại wf install\n');
+  const shared = agent === 'antigravity' ? unignored(project, [kind.settings, kind.skill]) : [];
+  if (shared.length) stdout.write(`file riêng của máy này, đừng commit: thêm ${shared.join(', ')} vào .git/info/exclude\n`);
   if (!onPath(env)) stdout.write(`chưa có lệnh wf, chạy: ln -s ${quote(join(ROOT, 'bin/wf.mjs'))} ~/.local/bin/wf\n`);
   return 0;
 }
 
-export async function uninstall({ project, yes = false, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
-  const files = locate(project, env, 'wf uninstall');
+export async function uninstall({ project, agent, yes = false, stdin = process.stdin, stdout = process.stdout, env = process.env }) {
+  const files = locate(project, env, 'wf uninstall', agent);
+  const { kind } = files;
   const before = readText(files.settings);
-  const old = parseSettings(before, files.settings);
+  const old = kind.parse(before, files.settings);
   const oldSkill = readText(files.skill);
 
-  const changes = settingsChange(files.settings, before, old, withoutOurs(old));
+  const changes = settingsChange(files, before, old, kind.without(old));
   if (oldSkill !== null && isOurSkill(oldSkill)) {
-    changes.push({ file: files.skill, name: SKILL, before: oldSkill, after: null, dirs: 3, view: ['- (xoá file)'] });
+    changes.push({ file: files.skill, name: kind.skill, before: oldSkill, after: null, dirs: 3, view: ['- (xoá file)'] });
   }
   if (!changes.length) {
     stdout.write('chưa cài, không có gì để gỡ\n');

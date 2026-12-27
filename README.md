@@ -14,6 +14,7 @@ wf ui
 
 - Lệnh 1 chạy trong thư mục stepgate; `~/.local/bin` phải có trong `PATH`.
 - `wf install` hiện thay đổi rồi mới hỏi ghi. Nó thêm hook vào `.claude/settings.local.json` và skill vào `.claude/skills/wf/` của project. Không đụng `~/.claude`.
+- Antigravity: thêm `--agent antigravity`, xem mục dưới. Cài cả hai cho một project cũng được.
 - Sau khi cài: mở phiên `claude` mới trong project.
 
 ## Dùng hằng ngày
@@ -74,12 +75,18 @@ Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:
 - Tắt guard: xoá `guard` trong file, chạy lại `wf install`.
 - Chuyển thư mục stepgate: chạy lại `wf install`. Nếu không, project có guard bị chặn mọi lệnh Bash.
 
+## Antigravity
+
+`wf install --agent antigravity --project ~/code/shop`, rồi mở hội thoại mới. Có đủ như Claude Code: tự tạo run, cổng duyệt, guard, hiện subagent, chặn dừng giữa chừng.
+- File nằm ở `.agents/` của project và chứa đường dẫn máy này: đừng commit. Chỗ đã có hook khác thì giữ nguyên.
+- Đổi `.stepgate.json` hoặc dời stepgate: chạy lại lệnh trên.
+
 ## Codex, pi, agent khác
 
 - Dán kết quả `wf guide` vào prompt, hoặc bảo agent chạy `wf guide`.
 - Giao một bước: dòng đầu prompt là `Chạy wf brief r7k2/s3.1, báo bằng --as "codex"`.
 - Codex trong sandbox cần `-c sandbox_workspace_write.network_access=true` (mở toàn bộ mạng).
-- Hook và guard chỉ có trên Claude Code (>= 2.1.295). Agent khác chỉ bị ràng buộc khi gọi `wf`.
+- Hook và guard chỉ có trên Claude Code (>= 2.1.295) và Antigravity. Agent khác chỉ bị ràng buộc khi gọi `wf`.
 
 ## Gỡ
 
