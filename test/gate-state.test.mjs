@@ -80,7 +80,7 @@ async function world(gateCheckMs = 1e6) {
   return {
     cwd, run, edit: () => appendFileSync(join(cwd, 'a.txt'), `${randomUUID()}\n`),
     start: (note) => cmd('start', { ref: `${run}/g`, note }),
-    answer: (n, option = 0) => post(`/api/decisions/${run}-d${n}/answer`, { option, note: null }),
+    answer: (n, option = 0, note = null) => post(`/api/decisions/${run}-d${n}/answer`, { option, note }),
     get: async (path) => (await fetch(url + path)).json(),
   };
 }
@@ -112,7 +112,8 @@ test('the owner cannot approve old code, but can refuse it', async () => {
   assert.equal((await w.get(`/api/runs/${w.run}`)).open, 0);
   await w.start('bản 2');
   w.edit();
-  assert.equal((await w.answer(2, 1)).ok, true);
+  assert.equal((await w.answer(2, 1)).error.code, 'E_REASON');
+  assert.equal((await w.answer(2, 1, 'kiểm lại đã')).ok, true);
 });
 
 test('an open question is withdrawn by itself, and wf wait hears why; a short-lived file does not count', async () => {

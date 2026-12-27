@@ -81,7 +81,7 @@ export const PERMIT_KINDS = Object.freeze(['gate', 'skip', 'retry']); // option 
 export const AGENT_STATUS = Object.freeze(['running', 'done', 'failed', 'lost']);
 export const EVENT_TYPES = Object.freeze([
   'new', 'plan', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'reset',
-  'ask', 'gate', 'stale', 'answer', 'finish', 'cancel',
+  'ask', 'gate', 'stale', 'answer', 'finish', 'cancel', 'reopen',
 ]);
 export const COMMANDS = Object.freeze([
   'new', 'plan', 'take', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'agent', 'ask', 'finish', 'cancel', 'flow',
@@ -98,6 +98,7 @@ export const LABELS = Object.freeze({
   ready: 'Làm được',
   waiting: 'Chờ bạn',
   agent: Object.freeze({ running: 'Đang làm', done: 'Xong', failed: 'Lỗi', lost: 'Mất dấu' }),
+  proof: Object.freeze({ log: 'Log lệnh', image: 'Ảnh chụp' }),
 });
 
 const permit = (yes, yesEffect, no, noEffect) => Object.freeze([
@@ -120,6 +121,8 @@ export const PERMIT_WHY = Object.freeze({
 }); // used when the agent gave no text; skip always has a reason
 
 export const FLOW_VERDICTS = Object.freeze(['saved', 'keep', 'none']); // run.flow.verdict, null while undecided
+export const PROOF_KINDS = Object.freeze(['log', 'image']); // step.proof: recorded by `wf run`; a picture
+export const PROOF_LABELS = Object.freeze({ log: 'log lệnh (wf run)', image: 'ảnh chụp (--file)' });
 export const FILE_SOURCES = Object.freeze(['run', 'file']); // recorded by `wf run`, or handed in by the agent
 export const RUN_ID_RE = /^r[0-9a-z]{3,5}$/;
 export const STEP_ID_RE = /^[a-z][a-z0-9_-]{0,15}$/;
@@ -179,7 +182,7 @@ export const ERRORS = Object.freeze({
   E_OPEN: e(2, 409, '{ref}: {decision} chưa được chốt, chạy wf wait {decision}'),
   E_NEED_NOTE: e(2, 409, '{ref}: chủ đã từ chối {decision}, thêm {flag} nói đã đổi gì'),
   E_STALE: e(2, 409, '{ref}: duyệt hết hiệu lực, code đã đổi sau khi xin ({what}). wf retry bước hết đúng, hoặc kiểm bản mới rồi wf start với --note mới'),
-  E_PROOF: e(2, 409, '{ref}: "đạt khi" cần bằng chứng thật. Lệnh: wf run {ref} -- <lệnh>. Ảnh, log: wf done ... --file <file>'),
+  E_PROOF: e(2, 409, '{ref}: còn thiếu {missing}. Lệnh: wf run {ref} -- <lệnh>. Ảnh, log có sẵn: wf done ... --file <file>'),
   E_FILES: e(2, 409, '{ref}: đã đủ {max} file bằng chứng, wf done được rồi'),
   E_BUSY: e(2, 409, '{ref}: bước sau {step} đang chạy, chờ xong hoặc wf fail trước'),
   E_UNFINISHED: e(2, 409, '{run}: còn {steps}, làm xong hoặc wf cancel'),
@@ -187,6 +190,7 @@ export const ERRORS = Object.freeze({
   E_LOCKED: e(2, 409, '{step}: đã chạy, không sửa và không bỏ được'),
   E_GATE_KEPT: e(2, 409, '{step}: là cổng duyệt, không bỏ được'),
   E_ID_USED: e(2, 409, '{step}: id đã bỏ, dùng id mới'),
+  E_REASON: e(2, 400, '{decision}: từ chối phải kèm lý do, agent dựa vào đó để sửa'),
   E_ANSWERED: e(2, 409, '{decision}: đã chốt rồi'),
   E_VOID: e(2, 409, '{decision}: đã huỷ, xem wf status {run}'),
   E_FLOW: e(2, 409, '{kind}: đã có flow v{n}. Chỉnh JSON dưới cho việc này, giữ id bước, rồi wf new lại'),
@@ -210,7 +214,7 @@ export const ERRORS = Object.freeze({
   E_HOST: e(2, 403, 'Host lạ'),
   E_ORIGIN: e(2, 403, 'Origin lạ'),
   E_HEADER: e(2, 403, 'cần Content-Type application/json và X-Stepgate: 1'),
-  E_OWNER: e(2, 403, 'chỉ chủ trả lời được, trên trang web'),
+  E_OWNER: e(2, 403, 'chỉ chủ làm được, trên trang web'),
   E_FILE_BIG: e(2, 413, '{file}: quá {max} MB, nộp bản nhỏ hơn'),
   E_BODY: e(2, 413, 'nội dung quá lớn'),
   // server
@@ -324,6 +328,24 @@ export function deriveSteps(run) {
 /** Evidence of a step in its current try. */
 export const filesOf = (run, step) => run.files.filter((f) => f.step === step.id && f.try === step.try);
 
+const PROOF_IS = { log: (f) => f.source === 'run', image: (f) => f.type.startsWith('image/') };
+/** Kinds of evidence the step asks for and does not have in its current try. */
+export const missingProof = (run, step) => step.proof.filter((kind) => !filesOf(run, step).some(PROOF_IS[kind]));
+/** What still keeps a step from closing, in words; null when nothing does. */
+export function proofGap(run, step) {
+  const missing = missingProof(run, step).map((kind) => PROOF_LABELS[kind]);
+  if (missing.length) return missing.join(', ');
+  return step.accept && !filesOf(run, step).length ? 'bằng chứng cho "đạt khi"' : null;
+}
+/** A full step still takes a file of a kind it lacks, so it can always close. */
+export const hasRoom = (run, step, file) => filesOf(run, step).length < FILES_MAX || missingProof(run, step).some((kind) => PROOF_IS[kind](file));
+
+/** Why the owner reopened this step, until it is closed again; else null. */
+export function reopenReason(run, step) {
+  const last = run.events.findLast((ev) => ev.step === step.id && ['reopen', 'done', 'skip'].includes(ev.type));
+  return last?.type === 'reopen' ? last.text : null;
+}
+
 export const progressOf = (run) => ({ done: run.steps.filter(closed).length, total: run.steps.length });
 export const openCount = (run) => run.decisions.filter((d) => d.status === 'open').length;
 
@@ -343,7 +365,7 @@ export function toSnapshot(run, now) {
 export function toListItem(run) {
   const { id, goal, kind, status, cwd, session, rev, seq, createdAt, updatedAt } = run;
   return {
-    id, goal, kind, status, cwd, session, rev, seq, createdAt, updatedAt,
+    id, goal, kind, status, cwd, project: run.flow?.project ?? cwd, session, rev, seq, createdAt, updatedAt,
     progress: progressOf(run),
     open: openCount(run),
     running: run.steps.filter((s) => s.status === 'running').length,

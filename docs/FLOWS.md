@@ -4,7 +4,7 @@ A flow is the workflow of one kind of job (`bug`, `release`) in one project. The
 
 ```
 Flow     id project kind versions[]             last version = current
-Version  n steps[{id,title,deps,gate,accept}] why run|null at by (agent, owner)
+Version  n steps[{id,title,deps,gate,accept,proof}] why run|null at by (agent, owner)
 run.flow id project base|null saved|null verdict|null why|null      null: a run from before flows
 ```
 
@@ -42,12 +42,15 @@ A run with `run.flow` closes only with a verdict, else `E_FLOW_END`: the deviati
 
 ## Owner
 
-Saving asks nothing. The page shows `Flow release v3 → v4` and the reason; a click shows the steps, what changed per version, and `Quay lại v3`. That adds a version with the old steps whose `why` names what was dropped, so the next agent does not add it again. Only the owner can remove a gate this way.
+The page has a project menu and a `Flow` tab: every flow of every project, its steps, versions, runs and numbers, also when no run is open. Saving asks nothing. A run shows `Flow release v3 → v4` and the reason; a click shows the steps, what changed per version, and `Quay lại v3`. That adds a version with the old steps whose `why` names what was dropped, so the next agent does not add it again. Only the owner can remove a gate this way.
 
 | Route | |
 |---|---|
 | GET `/api/flows?cwd=` | `{now, flows}` of the project of that folder; all without `cwd` |
 | GET `/api/flows/:id` | the flow |
+| GET `/api/flows/:id/stats` | `{used, steps: [{id, n, workMs, waitMs, redo, refused, skipped}], runs}` |
 | POST `/api/flows/:id/revert` | `{id, to}`, needs `Origin` like an answer (`E_OWNER`); unknown or current version: `E_NO_VERSION` |
+
+**Stats** (`flowStats`) come from the runs that started from the flow (`base` set) and were not cancelled; the run that made it had its own step ids. Per step of the current version: median time from `start` to `done` without the time a question waited for the owner, median time gates and questions waited, and in how many runs it was done again, refused or skipped. One step is called the slowest from `STATS_MIN` runs on.
 
 Limit: stepgate does not check that `accept` is true. The agent says so in the evidence, the owner sees both.

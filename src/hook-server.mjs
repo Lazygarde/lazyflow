@@ -2,7 +2,7 @@
 // Pure and synchronous: no clock, no I/O. Contract: docs/SPEC.md section 8.
 import {
   AGENT_REF_RE, HELD_MS, LIMITS, SIGNAL_MS, WfError,
-  checkText, clip, deriveSteps, formatRef, openCount, parseRef, progressOf,
+  checkText, clip, deriveSteps, formatRef, openCount, parseRef, progressOf, reopenReason,
 } from './contract.mjs';
 
 const RULES = [
@@ -77,6 +77,11 @@ function statusLine(run) {
   const { done, total } = progressOf(run);
   return `${run.id} ${run.status} ${done}/${total} rev ${run.rev}: ${run.goal}`;
 }
+
+/** Steps the owner sent back and that are not done yet. */
+const reopenLines = (runs) => runs.flatMap((run) => run.steps
+  .map((s) => [s, reopenReason(run, s)]).filter(([, reason]) => reason !== null)
+  .map(([s, reason]) => `Chủ mở lại ${refOf(run, s)} vì: ${reason}`));
 
 function answerLine(d) {
   const label = d.answer.option === null ? null : d.options[d.answer.option].label;
@@ -187,6 +192,7 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
         lines.push(...fresh.map(answerLine));
         commands.push({ cmd: 'delivered', args: { run: run.id, decisions: fresh.map((d) => d.id) } });
       }
+      lines.push(...reopenLines(mine));
       if (p.source === 'resume') loseCards();
       return out(context('SessionStart', lines.join('\n')));
     }
@@ -197,7 +203,7 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
         const running = refsOf([run], isRunning);
         return `${run.id} ${done}/${total}${running.length ? `, đang làm ${running.join(', ')}` : ''}.`;
       });
-      return out(lines.length ? context('UserPromptSubmit', `${lines.join(' ')} ${RULE_SYNC}`) : null);
+      return out(lines.length ? context('UserPromptSubmit', [`${lines.join(' ')} ${RULE_SYNC}`, ...reopenLines(mine)].join('\n')) : null);
     }
     case 'PreToolUse':
       if (p.tool_name === 'Agent') {
@@ -252,7 +258,8 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
         ready.length ? `làm được ${ready.join(', ')}` : '',
         over.length ? `hết bước nhưng chưa đóng, chạy ${over.join(', ')}` : '',
       ].filter(Boolean).join('; ');
-      return out({ decision: 'block', reason: `Chưa xong: ${left}. Xong rồi thì wf done; chưa thì làm tiếp, hoặc wf fail, wf ask, wf cancel.` });
+      const again = reopenLines(free).map((line) => `\n${line}`).join('');
+      return out({ decision: 'block', reason: `Chưa xong: ${left}. Xong rồi thì wf done; chưa thì làm tiếp, hoặc wf fail, wf ask, wf cancel.${again}` });
     }
     default:
       return out();

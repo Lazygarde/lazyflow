@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FLOW_DETAIL_RE, FLOW_VERSIONS_MAX, flowKey } from '../src/contract.mjs';
-import { currentOf, deviations, flowInput, revertFlow, saveFlow } from '../src/flows.mjs';
+import { currentOf, deviations, flowStats, flowInput, revertFlow, saveFlow } from '../src/flows.mjs';
 import { projectOf } from '../src/gitstate.mjs';
 import { startServer } from '../src/server.mjs';
 
@@ -202,7 +202,7 @@ test('a run from before flows loads, finishes as before, and can be the first ve
   const file = join(home, 'runs', `${run}.json`);
   const entry = JSON.parse(readFileSync(file, 'utf8'));
   delete entry.run.flow;
-  for (const s of entry.run.steps) delete s.accept;
+  for (const s of entry.run.steps) { delete s.accept; delete s.proof; }
   writeFileSync(file, JSON.stringify(entry));
   const again = await world(home);
   assert.equal((await again.get(`/api/runs/${run}`)).steps[0].accept, null);
@@ -269,16 +269,16 @@ test('worktrees and subfolders share the flows of their repo', async () => {
 test('deviations: what differed, no plain approvals, at most 20 lines', () => {
   const ev = (type, step, text = null, decision = null) => ({ type, step, text, decision });
   const run = {
-    steps: [{ id: 's1', title: 'Sửa' }, { id: 'n', title: 'Thử lại' }],
+    steps: [{ id: 's1', title: 'Sửa', accept: null, proof: [] }, { id: 'n', title: 'Thử lại', accept: null, proof: [] }],
     decisions: [
       { id: 'd1', kind: 'gate', q: 'Cho làm "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 1, note: 'Kiểm widget đã' } },
       { id: 'd2', kind: 'gate', q: 'Cho làm "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 0, note: null } },
     ],
     events: [ev('start', 's1'), ev('retry', 's1', 'sót widget'), ev('answer', 's1', 'x', 'd1'), ev('answer', 's1', 'x', 'd2')],
   };
-  const version = { steps: [{ id: 's1', title: 'Sửa' }, { id: 'z', title: 'Dọn' }] };
+  const version = { steps: [{ id: 's1', title: 'Sửa', accept: 'Xanh', proof: ['log'] }, { id: 'z', title: 'Dọn', accept: null, proof: [] }] };
   assert.deepEqual(deviations(run, version), [
-    'thêm n "Thử lại"', 'bỏ z "Dọn"', 'làm lại s1 "Sửa": sót widget', 'chủ chốt s1: Cho làm "Sửa"? Không, dặn: Kiểm widget đã',
+    'thêm n "Thử lại"', 'bỏ "đạt khi" của s1: Xanh', 'bỏ bằng chứng của s1: log', 'bỏ z "Dọn"', 'làm lại s1 "Sửa": sót widget', 'chủ chốt s1: Cho làm "Sửa"? Không, dặn: Kiểm widget đã',
   ]);
   const many = deviations({ ...run, events: Array.from({ length: 40 }, () => ev('retry', 's1')) }, null);
   assert.deepEqual([many.length, many.at(-1)], [20, 'và 21 điều khác, xem trang web']);
@@ -291,4 +291,96 @@ test('history is capped, numbers go on', () => {
   assert.deepEqual([flow.versions.length, currentOf(flow).n], [FLOW_VERSIONS_MAX, FLOW_VERSIONS_MAX + 5]);
   assert.equal(currentOf(revertFlow(flow, flow.versions[0].n, 't')).n, FLOW_VERSIONS_MAX + 6);
   assert.equal(JSON.parse(flowInput(flow)).flow, FLOW_VERSIONS_MAX + 5);
+});
+
+test('proof is part of the flow: handed to the next run, kept when left out, a change makes a version', async () => {
+  const w = await world();
+  const run = await w.work(await w.make());
+  const steps = STEPS.map((s) => (s.id === 's2' ? { ...s, proof: ['image', 'log'] } : s));
+  await w.ok('flow', { run, steps });
+  await w.ok('finish', { run });
+  const error = await w.bad('E_FLOW', 'new', { goal: 'Việc', kind: 'bug', steps: STEPS });
+  assert.deepEqual(JSON.parse(error.more[1]).steps[1].proof, ['log', 'image']);
+  const next = await w.make({ flow: 1 });
+  assert.deepEqual((await w.get(`/api/runs/${next}`)).steps[1].proof, ['log', 'image']);
+});
+
+test('a flow file from before `proof` loads, and the same steps are still the same version', async () => {
+  const w = await world();
+  await w.seed();
+  await w.close();
+  const [name] = readdirSync(join(w.home, 'flows'));
+  const file = join(w.home, 'flows', name);
+  const old = JSON.parse(readFileSync(file, 'utf8'));
+  for (const s of old.versions[0].steps) delete s.proof;
+  writeFileSync(file, JSON.stringify(old));
+  const again = await world(w.home);
+  const run = await again.work((await again.ok('new', { goal: 'Việc', kind: 'bug', flow: 1, steps: STEPS }, { cwd: w.cwd })).data.run);
+  await again.bad('E_FLOW_SAME', 'flow', { run, why: 'x', steps: STEPS });
+});
+
+test('stats: only runs that followed the flow, time and trouble per step', () => {
+  const at = (min) => new Date(Date.UTC(2026, 0, 1) + min * 60000).toISOString();
+  const ev = (type, step, min, n = 1) => ({ type, step, try: n, at: at(min) });
+  const flow = { id: 'f', versions: [{ n: 1, steps: [{ id: 'a' }, { id: 'g' }] }] };
+  const run = (id, base, events, over = {}) => ({ id, goal: id, status: 'done', updatedAt: at(0), flow: { id: 'f', base, saved: null }, decisions: [], events, ...over });
+  const stats = flowStats(flow, [
+    run('first', null, [ev('start', 'a', 0), ev('done', 'a', 500)]),
+    run('one', 1, [ev('start', 'a', 0), ev('done', 'a', 4), ev('reopen', 'a', 5, 2), ev('start', 'a', 6, 2), ev('done', 'a', 16, 2), ev('skip', 'g', 20)]),
+    run('two', 1, [ev('start', 'a', 0), ev('done', 'a', 6)], { decisions: [
+      { step: 'g', kind: 'gate', status: 'answered', askedAt: at(6), answeredAt: at(36), answer: { option: 1, note: 'x' } }] }),
+    run('gone', 1, [ev('start', 'a', 0), ev('done', 'a', 900)], { status: 'cancelled' }),
+    run('other', 1, [ev('start', 'a', 0), ev('done', 'a', 900)], { flow: { id: 'z', base: 1, saved: null } }),
+  ]);
+  assert.equal(stats.used, 2);
+  assert.deepEqual(stats.steps, [
+    { id: 'a', n: 3, workMs: 6 * 60000, waitMs: null, redo: 1, refused: 0, skipped: 0 },
+    { id: 'g', n: 0, workMs: null, waitMs: 30 * 60000, redo: 0, refused: 1, skipped: 1 },
+  ]);
+  assert.deepEqual(stats.runs.map((r) => r.id).sort(), ['first', 'gone', 'one', 'two']);
+});
+
+test('stats: a question that waited for the owner is not work, overlaps count once', () => {
+  const at = (min) => new Date(Date.UTC(2026, 0, 1) + min * 60000).toISOString();
+  const ask = (from, to) => ({ step: 'a', try: 1, kind: 'ask', status: 'answered', askedAt: at(from), answeredAt: at(to), answer: { option: 0, note: null } });
+  const { steps: [a] } = flowStats({ id: 'f', versions: [{ n: 1, steps: [{ id: 'a' }] }] }, [{
+    id: 'r', goal: 'x', status: 'done', updatedAt: at(0), flow: { id: 'f', base: 1, saved: null },
+    decisions: [ask(10, 100), ask(20, 60), ask(90, 190)],
+    events: [{ type: 'start', step: 'a', try: 1, at: at(0) }, { type: 'done', step: 'a', try: 1, at: at(200) }],
+  }]);
+  assert.deepEqual([a.workMs, a.waitMs], [20 * 60000, 180 * 60000]);
+});
+
+test('the owner reopens a step of a finished run: the run lives again, the flow needs a new verdict, the agent hears why', async () => {
+  const w = await world();
+  const run = await w.work(await w.make());
+  await w.ok('flow', { run, steps: STEPS });
+  await w.ok('finish', { run });
+  const path = `/api/runs/${run}/reopen`;
+  assert.equal((await w.noOrigin(path, { step: 's2', reason: 'sót nút' })).error.code, 'E_OWNER');
+  for (const [body, code] of [[{ step: 's2', reason: ' ' }, 'E_EMPTY'], [{ step: 'zz', reason: 'x' }, 'E_NO_STEP'], [{ step: 's2' }, 'E_TYPE']]) {
+    assert.equal((await w.page(path, body)).error.code, code);
+  }
+  assert.equal((await w.page(path, { step: 's2', reason: 'sót nút' })).data.ref, `${run}/s2.2`);
+  assert.equal((await w.page(path, { step: 's2', reason: 'sót nút' })).error.code, 'E_STATE');
+  const snap = await w.get(`/api/runs/${run}`);
+  assert.deepEqual([snap.status, snap.flow.verdict, ...snap.steps.map((s) => `${s.status}.${s.try}`)], ['active', null, 'done.1', 'pending.2', 'pending.2']);
+  assert.deepEqual((await w.ok('start', { ref: `${run}/s2` })).lines.at(-1), 'chủ mở lại vì: sót nút');
+  await w.file(`${run}/s2`);
+  await w.ok('done', { ref: `${run}/s2.2`, note: 'x', evidence: 'y' });
+  await w.work(run);
+  assert.ok((await w.bad('E_FLOW_END', 'finish', { run })).more.some((l) => l.includes('chủ mở lại s2 "Sửa": sót nút')));
+  await w.ok('finish', { run, keep: true });
+  await w.ok('new', { goal: 'Việc', kind: 'bug', flow: 1, steps: STEPS });
+});
+
+test('the run list: the project of every run, closed ones counted per project', async () => {
+  const w = await world();
+  const run = await w.make();
+  const { runs } = await w.get('/api/runs');
+  assert.deepEqual([runs[0].id, runs[0].project], [run, w.cwd]);
+  const { id } = await w.seed('tài liệu') && await w.flow('tài liệu');
+  const stats = await w.get(`/api/flows/${id}/stats`);
+  assert.deepEqual([stats.used, stats.runs.length, stats.steps.length], [0, 1, 3]);
+  assert.equal((await w.get('/api/flows/abc/stats')).error.code, 'E_NO_FLOW');
 });

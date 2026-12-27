@@ -45,7 +45,7 @@ A loads C's modules with `await import()` at first use, so A runs before C is fi
 
 ```
 Run      id goal kind cwd session|null rev seq status flow|null steps[] decisions[] agents[] files[] events[] createdAt updatedAt
-Step     id title deps[] gate accept|null status try actor|null note|null evidence|null reason|null startedAt|null endedAt|null updatedAt
+Step     id title deps[] gate accept|null proof[] status try actor|null note|null evidence|null reason|null startedAt|null endedAt|null updatedAt
 Decision id step try kind q why options[{label,effect}] rec|null answer|null{option|null,note|null} status askedAt answeredAt|null
 Agent    id step try name kind status doing|null toolUseId|null agentId|null startedAt updatedAt endedAt|null
 Event    seq at type step|null try|null actor|null text|null evidence|null decision|null
@@ -57,7 +57,7 @@ Event    seq at type step|null try|null actor|null text|null evidence|null decis
 - `run.cwd` is set by `new` only. `run.session`: Claude session id. Set by `new` and `take` only, so a worker in another terminal never takes the run over. A new session (or `/clear`) that continues a run calls `wf take`.
 - `step.actor`: `--as` of `start`, else `main`. `rec` is an option index. A `cancel` or `skip` reason is in the event text.
 - Steps hold the current try only; earlier tries live in `events`. Oldest events are dropped above `EVENTS_MAX`.
-- Events: `text` is the note or reason; `new`: goal; `plan`: `rev N`; `ask`/`gate`: the question; `answer`: owner note, else option label. `actor`: `step.actor` (`note`: its `--as`, when given), `owner` for `answer`, `null` for run events. `decision` is set for `ask` `gate` `answer`. A permit question of any kind (gate, skip, retry) is event type `gate`. Agent cards, `touch` and `delivered` write no event. `retry` and `reset` carry the actor from before the reset.
+- Events: `text` is the note or reason; `new`: goal; `plan`: `rev N`; `ask`/`gate`: the question; `answer`: owner note, else option label. `actor`: `step.actor` (`note`: its `--as`, when given), `owner` for `answer` and `reopen`, `null` for run events. `decision` is set for `ask` `gate` `answer`. A permit question of any kind (gate, skip, retry) is event type `gate`. Agent cards, `touch` and `delivered` write no event. `retry` and `reset` carry the actor from before the reset.
 
 Derived, never stored, added by `toSnapshot(run, now)`: step `layer` (longest path from a step without deps), `ready` (pending, deps closed, not waiting), `waiting` (has an open decision), `signalAt` (last sign of life of a running step, else null); run `now` `progress{done,total}` (done + skipped) `open` (open decisions). List items: `toListItem(run)`.
 
@@ -97,10 +97,10 @@ Decision: `q` = `permitQuestion(kind, title, try + 1)`, `why` = the agent text, 
 **Gate.** `gate = input.gate === true || GATE_RE.test(title) || id was ever a gate`. `gate: false` cannot switch it off; the reply line lists the gates.
 
 **Plan (replan).** Input is the full new step list; its order is stored. `--rev` must equal `run.rev` (`E_REV`).
-- A step that is not pending must be present with the same title, deps, gate and accept (left out: kept) (`E_LOCKED`). A missing pending step is removed; a gate never (`E_GATE_KEPT`). A removed id is never used again (`E_ID_USED`).
-- A pending step whose title, deps, gate or accept changed keeps its try; its open decisions and approved permits become void. Removed steps: their open decisions become void; old decisions, cards and events stay, so readers must accept an unknown step id. A new step starts pending, try 1.
+- A step that is not pending must be present with the same title, deps, gate, accept and proof (these two left out: kept) (`E_LOCKED`). A missing pending step is removed; a gate never (`E_GATE_KEPT`). A removed id is never used again (`E_ID_USED`).
+- A pending step whose title, deps, gate, accept or proof changed keeps its try; its open decisions and approved permits become void. Removed steps: their open decisions become void; old decisions, cards and events stay, so readers must accept an unknown step id. A new step starts pending, try 1.
 
-**Answer.** Only from the page. Permit: `option` 0 or 1 is required, note optional. `ask`: an option, a note ("Trả lời khác"), or both. Closed already: `E_ANSWERED`; void: `E_VOID`. No timeout answer, no automatic answer, no CLI answer.
+**Answer.** Only from the page. Permit: `option` 0 or 1 is required; refusing (1) needs a note (`E_REASON`). `ask`: an option, a note ("Trả lời khác"), or both. Closed already: `E_ANSWERED`; void: `E_VOID`. No timeout answer, no automatic answer, no CLI answer. **Reopen.** Only from the page, in an active or finished run: a `done` or `skipped` step goes back with a reason (`ownerNote`). It and every later step that has started get a new try, also one that is running (the owner has no `wf fail`), and their approvals end. A finished run is active again and its flow needs a new verdict. The reason, `reopenReason`, is shown until the step is done or skipped: `wf start`, `wf brief`, `wf status`, and the SessionStart, UserPromptSubmit and Stop hooks. An idle session hears it at its next turn.
 
 ## 5. Storage (A)
 
@@ -122,12 +122,13 @@ This is a process gate, not a security boundary. Any local program can forge `Or
 | Route | Reply |
 |---|---|
 | GET `/health` | `{app: APP, v: PROTOCOL, pid, home, port, startedAt}` |
-| GET `/api/runs` | `{now, runs: [listItem]}`, newest `updatedAt` first, all active + last `CLOSED_RUNS_MAX` closed |
+| GET `/api/runs` | `{now, runs: [listItem]}`, newest `updatedAt` first, all active + last `CLOSED_RUNS_MAX` closed of each project. `project`: as in `FLOWS.md` |
 | GET `/api/runs/:id` | the snapshot itself, as in `test/fixtures/run-*.json` |
 | GET `/api/decisions/:id?wait=s` | `{now, run, goal, ref, title, decision, stale}`: `run` is the id, `ref` has the decision's try, `title` is null for a removed step. Open: held until it changes or `s` (max `WAIT_MAX_S`, default 0) is over. Writing an answered decision to a live connection marks it delivered |
 | GET `/api/events` | SSE. `data: {"seq":42,"run":"r7k2"}` after every write, `{"flow":id,"n":4}` after a flow write; comment `: ping` each `SSE_PING_MS`; `retry: 1000`. No replay: refetch on every `open` |
 | POST `/api/cmd` | in `{id, cmd, args, session, cwd}`, out `{ok: true, exit: 0 or 3, lines: [string], data}` |
 | POST `/api/decisions/:id/answer` | in `{id, option, note}` (int or null, string or null), out `{ok: true, data: {decision}}` |
+| POST `/api/runs/:id/reopen` | in `{id, step, reason}`, out `{ok: true, data: {run, ref}}`, needs `Origin` like an answer |
 | POST `/api/hook` | in `{mode, payload, pattern, step?}`, out `{ok: true, reply}` |
 | GET `/` `/app.js` `/style.css` `/src/contract.mjs` | `web/index.html`, `web/app.js`, `web/style.css`, the contract module. `/favicon.ico`: 204 |
 
@@ -138,7 +139,7 @@ Commands (`COMMANDS`). Optional args may be missing or null. `data` always has `
 
 | cmd | args | extra `data` |
 |---|---|---|
-| new | `goal kind flow? steps[{id,title,deps?,gate?,accept?}]` | `rev`, `ready: [ref]` |
+| new | `goal kind flow? steps[{id,title,deps?,gate?,accept?,proof?}]` | `rev`, `ready: [ref]` |
 | plan | `run rev steps` | `rev`, `ready` |
 | take | `run` | |
 | start | `ref note? as?` | `ref`, or on exit 3 `ref decision` |
@@ -159,7 +160,7 @@ Exit codes `EXIT`: 0 ok, 2 rule or input, 3 waiting for the owner, 4 server. Res
 | `wf new` `{goal, kind, steps}` | `r7k2 rev 1, 7 bước` / `cổng duyệt: s7` / `làm được: r7k2/s1.1` / `xem: <url>/?run=r7k2` |
 | `wf plan <run> --rev N` `{steps}` | the first three lines of `new` |
 | `wf take <run>` | `r7k2 đã nhận` |
-| `wf start <ref> [--note T] [--as N]` | `r7k2/s3.1 bắt đầu: <title>` / `đạt khi: <accept>` |
+| `wf start <ref> [--note T] [--as N]` | `r7k2/s3.1 bắt đầu: <title>` / `đạt khi: <accept>` / `cần: <proof>` / `chủ mở lại vì: <reason>` |
 | the same, exit 3 (also skip, retry) | `chờ chủ chốt r7k2-d1: <q>` / `chạy: wf wait r7k2-d1, được duyệt thì chạy lại lệnh vừa rồi` |
 | `wf note <ref> "T" [--as N] [--file F]...` | `r7k2/s3.1 đã ghi` |
 | `wf done <ref> --note T --evidence T [--file F]...` | `r7k2/s3.1 xong` / `làm được: ...`, or `hết bước: wf finish r7k2` when all are closed |

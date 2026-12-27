@@ -128,7 +128,7 @@ for (const [file, snap] of runs) {
     assert.equal(byId.size, snap.steps.length);
 
     for (const s of snap.steps) {
-      keys(s, 'id title deps gate accept status try actor note evidence reason startedAt endedAt updatedAt layer ready waiting signalAt', s.id);
+      keys(s, 'id title deps gate accept proof status try actor note evidence reason startedAt endedAt updatedAt layer ready waiting signalAt', s.id);
       assert.match(s.id, c.STEP_ID_RE);
       assert.ok(c.STEP_STATUS.includes(s.status));
       c.checkText('title', s.title, s.id);

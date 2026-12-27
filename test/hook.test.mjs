@@ -475,3 +475,16 @@ test('client as a process, through a symlink', async () => {
   assert.equal(await new Promise((r) => { child.on('close', r); }), 0);
   assert.match(reasonOf(JSON.parse(out)), /^E_GUARD_DOWN /);
 });
+
+test('a step the owner reopened is named with the reason, at start, at a prompt and before stopping', () => {
+  const run = makeRun({
+    steps: [step('s1', { status: 'pending', try: 2, startedAt: null })],
+    events: [{ type: 'done', step: 's1', try: 1 }, { type: 'reopen', step: 's1', try: 2, text: 'sót nút Lưu' }],
+  });
+  const line = 'Chủ mở lại r7k2/s1.2 vì: sót nút Lưu';
+  for (const name of ['SessionStart', 'UserPromptSubmit']) {
+    assert.ok(call({ hook_event_name: name }, [run]).reply.hookSpecificOutput.additionalContext.split('\n').includes(line), name);
+  }
+  assert.ok(call({ hook_event_name: 'Stop' }, [run]).reply.reason.endsWith(line));
+  assert.ok(!call({ hook_event_name: 'UserPromptSubmit' }).reply.hookSpecificOutput.additionalContext.includes('Chủ mở lại'));
+});

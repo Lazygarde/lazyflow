@@ -26,7 +26,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "cache",
@@ -48,7 +49,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": "2026-12-26T08:53:00.000Z",
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "index",
@@ -70,7 +72,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "so",
@@ -93,7 +96,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "bao",
@@ -115,7 +119,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     }
   ],
   "decisions": [

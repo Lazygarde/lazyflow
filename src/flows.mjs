@@ -2,7 +2,7 @@
 // flow = the stored form: { v, id, project, kind, versions: [{ n, steps, why, run, at, by }] }; the last version is the current one.
 import { createHash } from 'node:crypto';
 import { FLOW_DETAIL_RE, FLOW_VERSIONS_MAX, LIMITS, PROTOCOL, WfError, checkText, clip, flowKey } from './contract.mjs';
-import { inheritAccept, parseSteps, textCollector } from './core.mjs';
+import { inheritProof, parseSteps, textCollector } from './core.mjs';
 
 export const flowId = (project, kind) => createHash('sha256').update(`${project}\0${flowKey(kind)}`).digest('hex').slice(0, 12);
 export const currentOf = (flow) => flow.versions.at(-1);
@@ -13,8 +13,8 @@ const find = (flows, kind) => flows.find((f) => flowKey(f.kind) === flowKey(kind
 /** Input of `wf new` for a job like this one: the agent fills the goal and adapts the steps. */
 export const flowInput = (flow) => JSON.stringify({
   goal: '', kind: flow.kind, flow: currentOf(flow).n,
-  steps: currentOf(flow).steps.map(({ id, title, deps, gate, accept }) => ({
-    id, title, ...(deps.length && { deps }), ...(gate && { gate }), ...(accept && { accept }),
+  steps: currentOf(flow).steps.map(({ id, title, deps, gate, accept, proof }) => ({
+    id, title, ...(deps.length && { deps }), ...(gate && { gate }), ...(accept && { accept }), ...(proof.length && { proof }),
   })),
 });
 export const flowLines = (flow) => [`${flowName(flow)}: ${currentOf(flow).why}`, flowInput(flow)];
@@ -56,7 +56,7 @@ export function saveFlow(flow, { run, project, args, now }) {
   checkGates(before, args.steps);
   const texts = textCollector();
   const why = before || args.why != null ? texts.text('why', args.why) : 'Bản đầu';
-  const steps = inheritAccept(parseSteps(args.steps, texts, before ? gatesOf(before.steps) : []), args.steps, before?.steps);
+  const steps = inheritProof(parseSteps(args.steps, texts, before ? gatesOf(before.steps) : []), args.steps, before?.steps);
   for (const s of steps) {
     for (const [field, text] of [['title', s.title], ['accept', s.accept]]) {
       const [what] = FLOW_DETAIL_RE.exec(text ?? '') ?? [];
@@ -96,10 +96,15 @@ export function deviations(run, version) {
     for (const s of run.steps) if (!known.has(s.id)) out.push(`thêm ${s.id} "${s.title}"`);
     for (const s of version.steps) {
       if (!used.has(s.id)) out.push(`bỏ ${s.id} "${s.title}"`);
-      else if (s.accept && !run.steps.find((x) => x.id === s.id).accept) out.push(`bỏ "đạt khi" của ${s.id}: ${s.accept}`);
+      else {
+        const did = run.steps.find((x) => x.id === s.id);
+        const lost = s.proof.filter((kind) => !did.proof.includes(kind));
+        if (s.accept && !did.accept) out.push(`bỏ "đạt khi" của ${s.id}: ${s.accept}`);
+        if (lost.length) out.push(`bỏ bằng chứng của ${s.id}: ${lost.join(', ')}`);
+      }
     }
   }
-  const said = { fail: 'lỗi', skip: 'bỏ qua', retry: 'làm lại', stale: 'duyệt hết hiệu lực' };
+  const said = { fail: 'lỗi', skip: 'bỏ qua', retry: 'làm lại', stale: 'duyệt hết hiệu lực', reopen: 'chủ mở lại' };
   for (const ev of run.events) {
     if (said[ev.type]) out.push(`${said[ev.type]} ${ev.step} "${title(ev.step)}"${ev.text ? `: ${ev.text}` : ''}`);
     if (ev.type !== 'answer') continue;
@@ -142,4 +147,56 @@ export function finishFlow(run, flow, { keep = null, noFlow = null }) {
   if (keep !== true) throw verdictError(run, flow?.versions.find((v) => v.n === run.flow.base) ?? null, flow);
   if (!flow) throw new WfError('E_NO_FLOW', { kind: run.kind });
   return { ...run.flow, verdict: 'keep' };
+}
+
+const median = (list) => (list.length ? list.sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)] : null);
+const msBetween = (a, b) => Date.parse(b) - Date.parse(a);
+const REDO = ['fail', 'retry', 'reopen'];
+
+/** Total length of the [from, to] pairs in ms, overlaps counted once. */
+function covered(pairs) {
+  let total = 0;
+  let end = -Infinity;
+  for (const [from, to] of pairs.map((p) => p.map(Date.parse)).sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, to - Math.max(from, end));
+    end = Math.max(end, to);
+  }
+  return total;
+}
+
+/**
+ * How the jobs that followed this flow went. A run that only made the flow used its own step ids, so it does not count.
+ * Per step of the current version: `n` finished tries, median `workMs` per try and `waitMs` per run (gates and questions that
+ * waited for the owner; that time is not work),
+ * and the number of runs that did it again, had it refused, or skipped it.
+ */
+export function flowStats(flow, runs) {
+  const linked = runs.filter((r) => r.flow?.id === flow.id);
+  const used = linked.filter((r) => r.flow.base !== null && r.status !== 'cancelled');
+  const steps = currentOf(flow).steps.map(({ id }) => {
+    const work = [];
+    const wait = [];
+    const count = { redo: 0, refused: 0, skipped: 0 };
+    for (const run of used) {
+      const events = run.events.filter((ev) => ev.step === id);
+      const answered = run.decisions.filter((d) => d.step === id && d.status === 'answered');
+      for (const end of events.filter((ev) => ev.type === 'done')) {
+        const start = events.find((ev) => ev.type === 'start' && ev.try === end.try);
+        const asked = answered.filter((d) => d.kind === 'ask' && d.try === end.try);
+        if (start) work.push(msBetween(start.at, end.at) - covered(asked.map((d) => [d.askedAt, d.answeredAt])));
+      }
+      const gates = answered.filter((d) => d.kind === 'gate');
+      const waited = answered.filter((d) => d.kind === 'gate' || d.kind === 'ask');
+      if (waited.length) wait.push(covered(waited.map((d) => [d.askedAt, d.answeredAt])));
+      count.redo += events.some((ev) => REDO.includes(ev.type));
+      count.refused += gates.some((d) => d.answer.option === 1);
+      count.skipped += events.some((ev) => ev.type === 'skip');
+    }
+    return { id, n: work.length, workMs: median(work), waitMs: median(wait), ...count };
+  });
+  return {
+    used: used.length, steps,
+    runs: linked.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+      .map(({ id, goal, status, updatedAt, flow: { base, saved } }) => ({ id, goal, status, updatedAt, base, saved })),
+  };
 }

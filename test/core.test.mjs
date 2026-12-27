@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AGENT_STATUS, COUNTS, EVENTS_MAX, LIMITS, MAX_FREE_TRIES, PERMIT_OPTIONS, PERMIT_WHY, WfError, permitQuestion, toSnapshot,
+  AGENT_STATUS, COUNTS, EVENTS_MAX, LIMITS, MAX_FREE_TRIES, PERMIT_OPTIONS, PERMIT_WHY, WfError, permitQuestion, reopenReason, toSnapshot,
 } from '../src/contract.mjs';
-import { answerDecision, createRun, runCommand, runHookCommands, runIdOf } from '../src/core.mjs';
+import { answerDecision, createRun, reopenStep, runCommand, runHookCommands, runIdOf } from '../src/core.mjs';
 
 const RUN = 'r7k2';
 const step = (id, deps = [], extra = {}) => ({ id, title: `Việc ${id}`, deps, ...extra });
@@ -41,6 +41,7 @@ function make(steps = CHAIN, extra = {}) {
     plan: (list, rev = t.run.rev) => t.cmd('plan', { run: RUN, rev, steps: list }),
     answer(id, value) { const r = answerDecision(t.entry, id, value, now()); t.entry = r.entry; return r.body; },
     hook(...commands) { const next = runHookCommands(t.entry, commands, now()); if (next) t.entry = next; return next !== null; },
+    reopen(id, reason = 'chưa đạt') { t.entry = reopenStep(t.entry, { step: id, reason }, now()).entry; },
     run_(id) { t.start(id); return t.done(id); },
     decision: (n) => t.run.decisions[n - 1],
     events: (type) => t.run.events.filter((e) => e.type === type),
@@ -238,7 +239,7 @@ test('gate: opens once, needs the owner, a rejected gate needs a new note', () =
   assert.deepEqual({ q, why, options, rec, kind }, { q: permitQuestion('gate', 'Việc g', 2), why: PERMIT_WHY.gate, options: [...PERMIT_OPTIONS.gate], rec: null, kind: 'gate' });
   assert.equal(t.start('g', { note: 'khác' }).data.decision, `${RUN}-d1`);
   assert.equal(t.wrote, false);
-  t.answer(`${RUN}-d1`, { option: 1 });
+  t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
   fails('E_NEED_NOTE', () => t.start('g'), { decision: `${RUN}-d1`, flag: '--note' });
   fails('E_NEED_NOTE', () => t.start('g', { note: ` ${PERMIT_WHY.gate} ` }));
   assert.equal(t.start('g', { note: 'đã thêm rollback' }).data.decision, `${RUN}-d2`);
@@ -267,7 +268,7 @@ test('a gate cannot be removed by replan, rename, gate:false or skip', () => {
   t.run_('a');
   const skip = t.skip('g', 'lười');
   assert.deepEqual([skip.exit, t.step('g').status, t.decision(1).kind, t.decision(1).why], [3, 'pending', 'skip', 'lười']);
-  t.answer(`${RUN}-d1`, { option: 1 });
+  t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
   fails('E_NEED_NOTE', () => t.skip('g', 'lười'), { flag: '--reason' });
   t.skip('g', 'chủ đã tự làm');
   t.answer(`${RUN}-d2`, { option: 0 });
@@ -321,7 +322,7 @@ test('the 4th try needs the owner', () => {
   t.start('a'); t.fail('a', 'vẫn hỏng');
   assert.equal(t.retry('a').exit, 3);
   assert.deepEqual([t.step('a').try, t.decision(1).kind, t.decision(1).why, t.decision(1).q], [3, 'retry', 'vẫn hỏng', 'Cho làm lại "Việc a", lần 4?']);
-  t.answer(`${RUN}-d1`, { option: 1 });
+  t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
   fails('E_NEED_NOTE', () => t.retry('a'), { flag: '--reason' });
   fails('E_NEED_NOTE', () => t.retry('a', 'vẫn hỏng'));
   assert.equal(t.retry('a', 'đổi thư viện').exit, 3);
@@ -409,7 +410,7 @@ test('finish and cancel', () => {
   for (let n = 1; n < MAX_FREE_TRIES; n += 1) { t.retry('b'); t.run_('b'); }
   t.retry('b');
   fails('E_OPEN', () => t.cmd('finish', { run: RUN }), { decision: `${RUN}-d1` });
-  t.answer(`${RUN}-d1`, { option: 1 });
+  t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
   assert.deepEqual(t.cmd('finish', { run: RUN }).lines, [`${RUN} xong`]);
   assert.deepEqual([t.run.status, t.run.agents[0].status], ['done', 'done']);
 
@@ -478,4 +479,65 @@ test('hook commands: one write, gone or closed targets are ignored', () => {
   assert.ok(t.hook(delivered) && !t.hook(delivered));
   assert.deepEqual(t.entry.meta.delivered, [`${RUN}-d1`]);
   assert.ok(toSnapshot(t.run, t.run.updatedAt).steps[0].signalAt);
+});
+
+test('a refusal needs a reason; an approval and an ordinary question do not', () => {
+  const t = make([step('g', [], { gate: true })]);
+  t.start('g', { note: 'bản 1' });
+  fails('E_REASON', () => t.answer(`${RUN}-d1`, { option: 1 }), { decision: `${RUN}-d1` });
+  t.answer(`${RUN}-d1`, { option: 1, note: 'thiếu test' });
+  t.start('g', { note: 'có test' });
+  t.answer(`${RUN}-d2`, { option: 0 });
+  t.start('g');
+  t.ask('g');
+  t.answer(`${RUN}-d3`, { option: 1 });
+});
+
+test('reopen: later steps run again, also one that is running; the reason stays until the step is done', () => {
+  const t = make();
+  t.run_('a');
+  fails('E_STATE', () => t.reopen('b'));
+  t.start('b');
+  t.agent('b', 'start');
+  t.reopen('a', 'sai file');
+  assert.deepEqual(t.run.steps.map((s) => `${s.status}.${s.try}`), ['pending.2', 'pending.2', 'pending.1']);
+  assert.equal(t.run.agents[0].status, 'lost');
+  assert.deepEqual([t.events('reopen')[0].actor, t.events('reopen')[0].text, t.events('reset').length], ['owner', 'sai file', 1]);
+  fails('E_OLD_TRY', () => t.cmd('done', { ref: `${RUN}/b.1`, note: 'x', evidence: 'y' }));
+  assert.equal(reopenReason(t.run, t.step('a')), 'sai file');
+  t.start('a');
+  t.fail('a');
+  t.retry('a');
+  assert.equal(reopenReason(t.run, t.step('a')), 'sai file');
+  t.run_('a');
+  assert.equal(reopenReason(t.run, t.step('a')), null);
+  t.reopen('a', 'lại');
+  t.skip('a');
+  assert.equal(reopenReason(t.run, t.step('a')), null, 'skipped: settled too');
+  t.cmd('cancel', { run: RUN, reason: 'thôi' });
+  fails('E_RUN_CLOSED', () => t.reopen('a'));
+});
+
+test('reopen takes the approval of a later gate away', () => {
+  const t = make([step('a'), step('g', ['a'], { gate: true })]);
+  t.run_('a');
+  t.start('g', { note: 'bản 1' });
+  t.answer(`${RUN}-d1`, { option: 0 });
+  t.reopen('a');
+  t.run_('a');
+  assert.equal(t.start('g', { note: 'bản 2' }).exit, 3);
+});
+
+test('proof: known kinds only, kept by plan, locked once the step ran', () => {
+  fails('E_TYPE', () => make([step('a', [], { proof: ['video'] })]));
+  fails('E_TYPE', () => make([step('a', [], { proof: 'log' })]));
+  const t = make([step('a', [], { proof: ['image', 'log', 'log'] }), step('b', ['a'], { proof: ['log'] })]);
+  assert.deepEqual(t.step('a').proof, ['log', 'image']);
+  assert.equal(t.start('a').lines.at(-1), 'cần: log lệnh (wf run), ảnh chụp (--file)');
+  fails('E_PROOF', () => t.done('a'), { missing: 'log lệnh (wf run), ảnh chụp (--file)' });
+  fails('E_LOCKED', () => t.plan([step('a', [], { proof: ['log'] }), step('b', ['a'])]));
+  t.plan([step('a'), step('b', ['a'])]);
+  assert.deepEqual(t.step('b').proof, ['log']);
+  t.plan([step('a'), step('b', ['a'], { proof: null })]);
+  assert.deepEqual(t.step('b').proof, []);
 });

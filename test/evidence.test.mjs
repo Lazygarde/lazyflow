@@ -226,3 +226,18 @@ test('the card of a subagent shows the command inside wf run', () => {
   assert.equal(doing('wf run r7k2/s1.1 -- npm test'), 'Bash npm test');
   assert.equal(doing('cd app && wf run r7k2/s1.1 -- npm test'), 'Bash npm test');
 });
+
+test('each kind of proof must be there; a full step still takes the kind it lacks', async () => {
+  const w = await world();
+  const r = await w.run([{ id: 'a', title: 'Sửa', proof: ['log', 'image'] }]);
+  const ref = `${r}/a.1`;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+  for (let i = 0; i < FILES_MAX; i += 1) assert.equal((await w.upload({ ref, source: 'file', name: 'a.log' }, `log ${i}`)).status, 200);
+  assert.match((await w.done(ref)).err, /^E_PROOF .*còn thiếu log lệnh \(wf run\), ảnh chụp \(--file\)/);
+  assert.equal((await w.upload({ ref, source: 'file', name: 'b.log' }, 'nữa')).status, 409);
+  assert.equal((await w.wf(['run', ref, '--', 'true'])).exit, 0);
+  assert.match((await w.done(ref)).err, /còn thiếu ảnh chụp \(--file\)\./);
+  assert.match((await w.wf(['brief', ref])).out, /^Cần: ảnh chụp \(--file\)$/m);
+  w.path('man.png', png);
+  assert.equal((await w.done(ref, '--file', 'man.png')).exit, 0);
+});

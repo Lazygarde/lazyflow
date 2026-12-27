@@ -11,7 +11,7 @@ const { env, stdin, stdout, stderr } = process;
 const STOP_WAIT_MS = 5000;
 
 const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, chủ chốt trên trang web
-  wf new [-f file]                         JSON {goal, kind, flow, steps: [{id, title, deps, gate, accept}]}
+  wf new [-f file]                         JSON {goal, kind, flow, steps: [{id, title, deps, gate, accept, proof}]}
   wf plan <run> --rev N [-f file]          JSON {steps}: cả danh sách mới
   wf take <run>                            phiên này nhận làm tiếp run
   wf start <ref> [--note T] [--as N]

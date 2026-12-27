@@ -14,7 +14,7 @@ const NEW = {
   steps: [
     { id: 's1', title: 'Tìm chỗ làm mất món' },
     { id: 's2', title: 'Sửa hàm gộp giỏ', deps: ['s1'] },
-    { id: 's3', title: 'Viết test gộp giỏ', deps: ['s1'], accept: 'Test đỏ trước khi sửa, xanh sau khi sửa' },
+    { id: 's3', title: 'Viết test gộp giỏ', deps: ['s1'], accept: 'Test đỏ trước khi sửa, xanh sau khi sửa', proof: ['log'] },
     { id: 's4', title: 'Chạy toàn bộ test', deps: ['s2', 's3'] },
     { id: 's5', title: 'Deploy prod', deps: ['s4'], gate: true },
   ],
@@ -39,7 +39,7 @@ ${JSON.stringify(NEW)}
 2. wf start <run/step> trước lệnh đầu, file đầu của bước đó.
 3. wf note <run/step.try> "đang làm gì, tới đâu" khi có tiến triển.
 4. wf done <run/step.try> --note "kết quả" --evidence "file:dòng, lệnh + kết quả, link".
-   Bằng chứng thật, bắt buộc với bước có accept (đạt khi):
+   Bằng chứng thật, bắt buộc với bước có accept (đạt khi) hoặc proof (log: từ wf run, image: ảnh):
    - test, build, lệnh kiểm: wf run <run/step.try> -- <lệnh>. Tự ghi output, mã thoát, commit. Có | hay && thì: -- sh -c "...".
    - ảnh, log: thêm --file <file> vào wf done hoặc wf note. Lưu ảnh ngoài repo.
    Lệnh riêng, sau khi đọc kết quả thật. Không gộp start và done của một bước.
@@ -59,6 +59,7 @@ LUẬT
 - Mở cổng: wf start <ref> --note "bản nào, đã kiểm gì". Được duyệt: chạy lại wf start thành lệnh riêng, rồi mới deploy. Duyệt chỉ có giá trị cho đúng code lúc xin: xin khi mọi kiểm tra đã xong, code đổi thì xin lại.
 - Lỗi: wf fail <ref> --reason "...", rồi wf retry (lần ${MAX_FREE_TRIES + 1} trở đi phải xin chủ), wf skip hoặc wf ask.
 - Workflow luôn khớp thực tế: có điều mới thì đối chiếu trước, làm sau. Bước xong nào hết đúng: wf retry bước sớm nhất bị ảnh hưởng.
+- Chủ mở lại bước đã xong (E_OLD_TRY, "chủ mở lại"): dừng việc đang làm, wf status <run>, sửa theo lý do, làm lại các bước sau.
 - Đổi kế hoạch: wf status <run> lấy rev, rồi wf plan <run> --rev N -f <file> với đủ danh sách bước.
 - Phiên mới làm tiếp run cũ: wf take <run>.
 - Prompt có "wf brief": bạn là worker, chỉ làm brief đó, không wf new, không wf take.

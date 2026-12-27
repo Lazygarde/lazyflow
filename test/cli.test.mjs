@@ -153,8 +153,8 @@ test('the whole story: exact lines and exit codes', async () => {
   assert.match((await w.wf(['status', r])).out, /^s4\.1 ready /m);
   await w.ok(['start', `${r}/s4.1`], permit(3), { exit: 3 });
   assert.match((await w.wf(['status', r])).out, /^s4\.1 waiting /m);
-  await w.answer(`${r}-d3`, { option: 1 });
-  await w.ok(['wait', `${r}-d3`], [`${r}-d3 chủ chọn 1: Không`]);
+  await w.answer(`${r}-d3`, { option: 1, note: 'thiếu rollback' });
+  await w.ok(['wait', `${r}-d3`], [`${r}-d3 chủ chọn 1: Không`, 'dặn: thiếu rollback']);
   await w.bad(['start', `${r}/s4.1`], [`E_NEED_NOTE ${r}/s4.1: chủ đã từ chối ${r}-d3, thêm --note nói đã đổi gì`]);
   await w.ok(['start', `${r}/s4.1`, '--note', 'đã thêm rollback'], permit(4), { exit: 3 });
   await w.answer(`${r}-d4`, { option: 0 });

@@ -21,12 +21,13 @@ Quên cú pháp: `wf --help`. Mất dấu: `wf status`.
 ## 2. Tạo run
 Dự án có flow cùng loại việc: `wf flow <loại>` in sẵn JSON. Chỉnh cho việc này, giữ `id` bước và `"flow": số bản`. Loại mới: `"flow": "new"`.
 `accept` = bước đạt khi nào, kiểm được bằng mắt hoặc lệnh. Chỉ ghi khi tên bước chưa nói đủ; bước chỉ để hỏi chủ thì không cần.
+`proof` = loại bằng chứng phải có: `["log"]` cho test, build; `["image"]` cho giao diện, máy thật.
 Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không heredoc: guard có thể chặn.
 ```json
 {"goal": "Sửa lỗi giỏ hàng mất món khi đăng nhập", "kind": "bug", "steps": [
   {"id": "s1", "title": "Tìm chỗ làm mất món"},
   {"id": "s2", "title": "Sửa hàm gộp giỏ", "deps": ["s1"]},
-  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"], "accept": "Test đỏ trước khi sửa, xanh sau khi sửa"},
+  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"], "accept": "Test đỏ trước khi sửa, xanh sau khi sửa", "proof": ["log"]},
   {"id": "s4", "title": "Chạy toàn bộ test", "deps": ["s2", "s3"]},
   {"id": "s5", "title": "Deploy prod", "deps": ["s4"], "gate": true}]}
 ```
@@ -36,7 +37,7 @@ Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không here
 1. `wf start r7k2/s1` trước lệnh đầu, file đầu của bước đó. Chủ theo dõi trực tiếp: làm trước báo sau là sai.
 2. `wf note r7k2/s1.1 "..."` khi có tiến triển.
 3. `wf done r7k2/s1.1 --note "kết quả" --evidence "bằng chứng"` ngay khi xong, bằng lệnh riêng sau khi đọc kết quả thật.
-   **Bằng chứng là thứ chủ mở ra xem được, không phải lời kể.** Bước có `accept` thì bắt buộc:
+   **Bằng chứng là thứ chủ mở ra xem được, không phải lời kể.** Bước có `accept` hoặc `proof` thì bắt buộc:
    - Test, build, lệnh kiểm: `wf run r7k2/s1.1 -- npm test` tự ghi output, mã thoát, commit. Có `|` hay `&&`: `-- sh -c "..."`.
    - Giao diện, máy thật: chụp màn hình, thêm `--file <ảnh>` vào `wf done` hoặc `wf note`. Lưu ảnh ngoài repo: file lạ trong repo làm lần duyệt hết hiệu lực.
    Không gộp start và done của một bước vào một lệnh: bằng chứng viết trước khi chạy là bịa.
@@ -57,6 +58,7 @@ Phiên mới (hoặc sau /clear) làm tiếp run cũ: `wf take r7k2`. Prompt có
 - Kết quả cũ hết đúng: `wf retry <bước sớm nhất bị ảnh hưởng> --reason "điều đã đổi"`, các bước sau tự mở lại.
 - Phải làm khác đi (nguyên nhân khác, thiếu bước, thừa bước): `wf status r7k2` lấy rev, rồi `wf plan r7k2 --rev N -f <file>` với đủ danh sách bước. Bước đã chạy giữ nguyên.
 - Không ảnh hưởng bước nào: làm tiếp.
+- Chủ mở lại bước đã xong: dừng việc đang làm, `wf status r7k2`, sửa theo lý do, rồi làm lại các bước sau.
 
 ## 4. Hỏi chủ
 Chỉ hỏi khi có lựa chọn thật mà chủ phải chịu kết quả. Tự tra được thì tự tra.

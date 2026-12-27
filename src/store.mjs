@@ -39,10 +39,10 @@ function readEntry(file, id) {
   const entry = JSON.parse(readFileSync(file, 'utf8'));
   if (entry.v !== PROTOCOL) throw new Error(`v ${entry.v}, need ${PROTOCOL}`);
   if (entry.run.id !== id) throw new Error('id is not the file name');
-  // Runs from before flows existed.
+  // Runs from before flows, evidence and `proof` existed.
   entry.run.flow ??= null;
   entry.run.files ??= [];
-  for (const s of entry.run.steps) s.accept ??= null;
+  for (const s of entry.run.steps) { s.accept ??= null; s.proof ??= []; }
   toSnapshot(entry.run, entry.run.updatedAt);
   toListItem(entry.run);
   const { requests, gateIds, removedIds, delivered } = entry.meta;
@@ -58,6 +58,7 @@ function readFlow(file, id) {
   if (typeof flow.project !== 'string' || !flow.versions.length) throw new Error('broken flow');
   checkText('kind', flow.kind);
   for (const { n, steps } of flow.versions) if (!Number.isInteger(n) || !steps.every((s) => Array.isArray(s.deps))) throw new Error('broken version');
+  for (const { steps } of flow.versions) for (const s of steps) s.proof ??= []; // last key, as parseSteps writes it
   return flow;
 }
 

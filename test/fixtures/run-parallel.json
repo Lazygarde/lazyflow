@@ -26,7 +26,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s2",
@@ -48,7 +49,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": "2026-12-26T08:59:48.000Z",
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s3",
@@ -70,7 +72,8 @@
       "ready": false,
       "waiting": true,
       "signalAt": "2026-12-26T08:57:00.000Z",
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s4",
@@ -92,7 +95,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s5",
@@ -115,7 +119,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s6",
@@ -138,7 +143,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     },
     {
       "id": "s7",
@@ -160,7 +166,8 @@
       "ready": false,
       "waiting": false,
       "signalAt": null,
-      "accept": null
+      "accept": null,
+      "proof": []
     }
   ],
   "decisions": [

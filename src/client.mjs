@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   APP, DEFAULT_PORT, ENV, ERRORS, EXIT, FILES_MAX, HEADER, HOST, LIMITS, PROTOCOL, START_WAIT_MS, WAIT_MAX_S, WfError,
-  checkText, deriveSteps, filesOf, formatRef, parseRef,
+  checkText, deriveSteps, formatRef, hasRoom, parseRef, proofGap, reopenReason,
 } from './contract.mjs';
 import { homeFromEnv, logPath, makeHome } from './store.mjs';
 
@@ -168,7 +168,8 @@ export function statusLines(run) {
     ...run.steps.map((s) => {
       const { ready, waiting } = derived.get(s.id);
       const state = s.status === 'pending' ? (waiting && 'waiting') || (ready && 'ready') || s.status : s.status;
-      return `${s.id}.${s.try} ${state} "${s.title}"${s.status === 'failed' ? `: ${s.reason}` : ''}`;
+      const again = reopenReason(run, s);
+      return `${s.id}.${s.try} ${state} "${s.title}"${s.status === 'failed' ? `: ${s.reason}` : ''}${again ? `, chủ mở lại vì: ${again}` : ''}`;
     }),
     ...run.decisions.filter((d) => d.status === 'open').map((d) => `chờ chốt: ${d.id} ${d.q}`),
   ];
@@ -188,6 +189,8 @@ export function briefLines(run, text, as) {
   return [
     `Việc: ${full} ${step.title}`,
     ...(step.accept ? [`Đạt khi: ${step.accept}`] : []),
+    ...(step.proof.length && proofGap(run, step) ? [`Cần: ${proofGap(run, step)}`] : []),
+    ...(reopenReason(run, step) ? [`Chủ mở lại vì: ${reopenReason(run, step)}`] : []),
     `Mục tiêu: ${run.goal}`,
     ...deps.filter((d) => d.status === 'done').map((d) => `Đã có ${d.id}: ${d.note} (${d.evidence})`),
     ...run.decisions.filter((d) => d.kind === 'ask' && d.status === 'answered' && near.includes(d.step)).map((d) => `Đã chốt: ${d.q} ${said(d)}`),
@@ -211,7 +214,7 @@ export function runningRef(run, text) {
   const full = formatRef({ run: run.id, step: step.id, try: step.try });
   if (ref.try !== null && ref.try !== step.try) throw new WfError('E_OLD_TRY', { ref: text, current: full });
   if (step.status !== 'running') throw new WfError('E_STATE', { ref: full, status: step.status, need: 'running' });
-  if (filesOf(run, step).length >= FILES_MAX) throw new WfError('E_FILES', { ref: full, max: FILES_MAX });
+  if (!hasRoom(run, step, { source: 'run', type: 'text/plain' })) throw new WfError('E_FILES', { ref: full, max: FILES_MAX });
   return full;
 }
 

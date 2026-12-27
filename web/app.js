@@ -81,7 +81,7 @@ export function answerText(d) {
 
 export const EVENT_LABELS = Object.freeze({
   start: 'Bắt đầu', note: 'Ghi chú', done: LABELS.step.done, fail: LABELS.step.failed, skip: LABELS.step.skipped,
-  retry: 'Làm lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', stale: 'Duyệt hết hiệu lực', answer: 'Bạn chốt',
+  retry: 'Làm lại', reopen: 'Bạn mở lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', stale: 'Duyệt hết hiệu lực', answer: 'Bạn chốt',
 });
 
 /** Events of the run itself, not of one step. */
@@ -265,7 +265,7 @@ const ICONS = Object.freeze({
   flow: 'M4 3.5h5.5a2.3 2.3 0 0 1 0 4.6h-3a2.3 2.3 0 0 0 0 4.6H12', folder: 'M2 4.5h4l1.5 1.8H14v6.2H2z', close: 'M4 4l8 8M12 4l-8 8', down: 'M4 6l4 4 4-4',
 });
 export const EVENT_ICONS = Object.freeze({
-  start: 'ready', note: 'note', done: 'done', fail: 'failed', skip: 'skipped', retry: 'back', reset: 'back', ask: 'waiting', gate: 'gate',
+  start: 'ready', note: 'note', done: 'done', fail: 'failed', skip: 'skipped', retry: 'back', reopen: 'back', reset: 'back', ask: 'waiting', gate: 'gate',
   stale: 'alert', answer: 'done', new: 'flow', plan: 'flow', finish: 'done', cancel: 'failed',
 });
 const icon = (name) => h('svg', { class: 'icon', viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));

@@ -8,9 +8,9 @@ import {
   APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, FILE_MAX, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
   WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
 } from './contract.mjs';
-import { addFile, answerDecision, checkSavable, createRun, gateState, linkFlow, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
+import { addFile, answerDecision, checkSavable, createRun, gateState, linkFlow, reopenStep, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
 import { dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf } from './evidence.mjs';
-import { currentOf, finishFlow, flowId, flowName, pickFlow, revertFlow, saveFlow } from './flows.mjs';
+import { currentOf, finishFlow, flowId, flowName, flowStats, pickFlow, revertFlow, saveFlow } from './flows.mjs';
 import { changedSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
 import { logPath, makeHome, openStore, writeAtomic } from './store.mjs';
@@ -322,6 +322,18 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     });
   }
 
+  /** From the page only, like an answer. */
+  function reopen(runId, { id, step, reason }) {
+    requestId(id);
+    return store.enqueue(async () => {
+      const old = store.replyOf(id);
+      if (old) return old;
+      const { entry, body } = reopenStep(entryOf(runId), { step, reason }, now());
+      await store.commit(entry, { id, body });
+      return body;
+    });
+  }
+
   /** One write per run. Order inside a run is kept. */
   async function applyHookCommands(commands) {
     const byRun = new Map();
@@ -352,10 +364,23 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     });
   }
 
-  function listRuns() {
-    const runs = store.all().map((e) => toListItem(e.run)).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-    let closed = 0;
-    return { now: now(), runs: runs.filter((r) => r.status === 'active' || (closed += 1) <= CLOSED_RUNS_MAX) };
+  /** Runs from before flows do not know their project. */
+  const projects = new Map(); // cwd -> promise of the project
+  const projectAt = (cwd) => {
+    if (!projects.has(cwd)) projects.set(cwd, projectOf(cwd));
+    return projects.get(cwd);
+  };
+
+  async function listRuns() {
+    const runs = await Promise.all(store.all().map(async ({ run }) => ({ ...toListItem(run), project: run.flow?.project ?? await projectAt(run.cwd) })));
+    runs.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    const closed = new Map(); // per project, so a busy one never hides another
+    const isShown = (r) => {
+      if (r.status === 'active') return true;
+      closed.set(r.project, (closed.get(r.project) ?? 0) + 1);
+      return closed.get(r.project) <= CLOSED_RUNS_MAX;
+    };
+    return { now: now(), runs: runs.filter(isShown) };
   }
 
   /** Resolves when the decision is closed, the time is over or the client is gone. */
@@ -431,7 +456,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
 
     if (req.method === 'GET') {
       if (path === '/health') return sendJson(res, 200, { app: APP, v: PROTOCOL, pid: process.pid, home, port, startedAt });
-      if (path === '/api/runs') return sendJson(res, 200, listRuns());
+      if (path === '/api/runs') return sendJson(res, 200, await listRuns());
       if (path === '/api/flows') {
         const cwd = query.get('cwd');
         return sendJson(res, 200, { now: now(), flows: store.flows(cwd ? await projectOf(cwd) : null) });
@@ -445,6 +470,11 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       if (flow) {
         if (!store.flow(flow)) throw new WfError('E_NO_FLOW', { kind: clip(flow, 40) });
         return sendJson(res, 200, store.flow(flow));
+      }
+      const stats = part(/^\/api\/flows\/([^/]+)\/stats$/);
+      if (stats) {
+        if (!store.flow(stats)) throw new WfError('E_NO_FLOW', { kind: clip(stats, 40) });
+        return sendJson(res, 200, flowStats(store.flow(stats), store.all().map((e) => e.run)));
       }
       const [, fileRun, file] = /^\/api\/files\/([^/]+)\/([^/]+)$/.exec(path) ?? [];
       if (file) return sendFile(res, fileRun, file);
@@ -463,13 +493,15 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       return sendJson(res, 200, await upload(meta, bytes));
     }
     const reverted = part(/^\/api\/flows\/([^/]+)\/revert$/);
-    if (req.method !== 'POST' || !(decision || reverted || path === '/api/cmd' || path === '/api/hook')) throw unknown();
+    const reopened = part(/^\/api\/runs\/([^/]+)\/reopen$/);
+    if (req.method !== 'POST' || !(decision || reverted || reopened || path === '/api/cmd' || path === '/api/hook')) throw unknown();
     const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     if (type !== 'application/json' || req.headers[HEADER.toLowerCase()] !== '1') throw new WfError('E_HEADER');
-    if ((decision || reverted) && origin === undefined) throw new WfError('E_OWNER');
+    if ((decision || reverted || reopened) && origin === undefined) throw new WfError('E_OWNER');
     const body = await readBody(req);
     if (decision) return sendJson(res, 200, await answer(decision, body));
     if (reverted) return sendJson(res, 200, await revert(reverted, body));
+    if (reopened) return sendJson(res, 200, await reopen(reopened, body));
     return sendJson(res, 200, await (path === '/api/cmd' ? command(body) : hook(body)));
   }
 
