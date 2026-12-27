@@ -51,7 +51,7 @@ Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xe
 - Bước có thể đòi đúng loại: **Log lệnh**, **Ảnh chụp**. Thiếu loại nào thì chưa đóng được, trang ghi rõ còn thiếu gì.
 - `wf ghi`: agent chạy lệnh qua `wf run`, tool tự lưu output, mã thoát, commit.
 - `agent nộp`: ảnh, log agent đưa lên. Yếu hơn; file có từ trước khi bước bắt đầu thì bị đánh dấu.
-- File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Log có thể chứa khoá: tool không tự che.
+- File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Token, mật khẩu, khoá API trong log bị thay bằng `[đã che]`; khoá dạng lạ và khoá trong ảnh thì không.
 - Đừng cho phép sẵn `Bash(wf *)`: `wf run` chạy được mọi lệnh.
 
 ## Flow: làm lần sau tốt hơn lần trước

@@ -64,12 +64,22 @@ function hideValue(all, name, between, value, escaped, at, text) {
   return name + between + open + HIDDEN;
 }
 
-/** The same text with every known secret replaced. Hiding twice changes nothing more. */
-export function hideSecrets(text) {
+/** In a sentence "token: hết hạn" is prose; a value there is quoted, assigned with "=" or has a digit. */
+const hideInSentence = (...m) => (/:\s*$/.test(m[2]) && !/^["'`\\]|\d/.test(m[3]) ? m[0] : hideValue(...m));
+
+/** The same text with every known secret replaced. Hiding twice changes nothing more. `sentence`: written by a person or an agent, not by a program. */
+export function hideSecrets(text, { sentence = false } = {}) {
   let out = text;
   for (const [re, to] of RULES) out = out.replace(re, to);
-  return out.replace(PAIR_RE, hideValue)
+  return out.replace(PAIR_RE, sentence ? hideInSentence : hideValue)
     .replace(FLAG_RE, (...m) => (PROSE_RE.test(m[3]) ? m[0] : hideValue(...m)));
+}
+
+/** The same for every text inside the arguments of a command. */
+export function hideInArgs(value) {
+  if (typeof value === 'string') return hideSecrets(value, { sentence: true });
+  if (Array.isArray(value)) return value.map(hideInArgs);
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, x]) => [key, hideInArgs(x)])) : value;
 }
 
 const FLAG_WORD_RE = new RegExp(`^--?[\\w-]{0,60}?${NAME}$`, 'i');

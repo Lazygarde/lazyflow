@@ -4,6 +4,7 @@ import {
   AGENT_REF_RE, HELD_MS, LIMITS, SIGNAL_MS, WfError,
   checkText, clip, deriveSteps, formatRef, openCount, parseRef, progressOf, reopenReason,
 } from './contract.mjs';
+import { hideSecrets } from './secrets.mjs';
 
 const RULES = [
   'Prompt có "wf brief": bạn là worker, chỉ làm brief đó, không wf new, không wf take.',
@@ -70,7 +71,7 @@ function doingText(payload) {
   if (command === '') return null;
   const target = i.file_path?.split('/').at(-1) || i.pattern || (i.url && shortUrl(i.url)) || i.query
     || command || i.description || '';
-  return clip(`${payload.tool_name} ${target}`, LIMITS.doing);
+  return clip(hideSecrets(`${payload.tool_name} ${target}`), LIMITS.doing);
 }
 
 function statusLine(run) {

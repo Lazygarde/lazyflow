@@ -177,6 +177,15 @@ test('subagent tool calls: doing, throttling, closed card, unknown id', () => {
   quiet(call(tool('PreToolUse', { agent_id: 'agX' }), [makeRun({ agents: [card('a1')] })]));
 });
 
+test('a secret in the command of a subagent is not shown', () => {
+  const run = { id: 'r7k2', session: 's', steps: [], decisions: [], agents: [{ id: 'a1', step: 's1', try: 1, status: 'running', agentId: 'ag', doing: null, updatedAt: '2026-01-01T00:00:00.000Z' }] };
+  const { commands } = handleHook({
+    mode: 'event', active: [{ run, delivered: [] }], mem: null, now: '2026-01-01T00:00:01.000Z',
+    payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_id: 'ag', session_id: 's', tool_input: { command: 'API_KEY=hunter2 npm test' } },
+  });
+  assert.equal(commands[0].args.doing, 'Bash API_KEY=[đã che] npm test');
+});
+
 test('held entries expire and the input is never mutated', () => {
   const mem = Object.freeze({ held: Object.freeze({ old: { stopped: true, doing: null, at: ago(c.HELD_MS) }, fresh: { stopped: false, doing: 'x', at: ago(1) } }) });
   const out = call({ hook_event_name: 'SubagentStop', agent_id: 'fresh' }, [], { mem });

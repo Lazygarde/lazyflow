@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FILE_MAX } from '../src/contract.mjs';
 import { fromFile, logKeeper } from '../src/recorder.mjs';
-import { HIDDEN, hideSecrets, hideWords } from '../src/secrets.mjs';
+import { HIDDEN, hideInArgs, hideSecrets, hideWords } from '../src/secrets.mjs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,6 +51,12 @@ test('a value is hidden by its name, the name stays', () => {
     assert.equal(hideSecrets(from), to);
     assert.equal(hideSecrets(to), to, 'hiding twice changes nothing');
   }
+});
+
+test('what an agent writes: values are hidden, sentences stay', () => {
+  const prose = ['Lỗi token: hết hạn sau login', 'Sửa secret: đọc từ env', 'mật khẩu, password: phải dài hơn', 'max token: 4096', '24b26cc: test 42/42'];
+  const args = { ref: 'r7k2/s1.1', note: `đăng nhập bằng password: hunter2`, evidence: `TOKEN=abc npm test; ghp_${an(36)}`, steps: prose.map((title) => ({ title })), n: 3, none: null };
+  assert.deepEqual(hideInArgs(args), { ...args, note: `đăng nhập bằng password: ${HIDDEN}`, evidence: `TOKEN=${HIDDEN} npm test; ${HIDDEN}` });
 });
 
 test('private keys: real and escaped lines, a prefix on each line, no end', () => {

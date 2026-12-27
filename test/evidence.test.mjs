@@ -193,6 +193,7 @@ test('a secret in the output, the command or a file never reaches the disk', asy
   assert.equal(ran.exit, 3);
   assert.ok(ran.out.startsWith(`token ${a}\n`) && ran.err === `PASSWORD=${b}\n`, 'the terminal shows the output as it is');
   assert.ok(!ran.out.split('đã ghi f1')[1].includes(a));
+  assert.equal((await w.wf(['note', `${r}/a.1`, `đang thử ${b.replace(/^/, 'PASSWORD=')}`])).exit, 0);
   assert.equal((await w.done(`${r}/a.1`, '--file', w.path('app.log', `Authorization: Bearer ${a}\nslack ${c}\ncommit 24b26cc\n`))).exit, 0);
   await w.close();
   const kept = readdirSync(w.home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), 'utf8'));

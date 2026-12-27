@@ -13,6 +13,7 @@ import { dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf 
 import { currentOf, finishFlow, flowId, flowName, flowStats, pickFlow, revertFlow, saveFlow } from './flows.mjs';
 import { changedSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
+import { hideInArgs } from './secrets.mjs';
 import { logPath, makeHome, openStore, writeAtomic } from './store.mjs';
 
 const STALE_MS = 2000; // a live server answers /health within this time
@@ -202,8 +203,9 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     } catch (err) { log(`gate check: ${err.message}`); } finally { checking = false; }
   }
 
-  function command({ id, cmd, args, session, cwd }) {
+  function command({ id, cmd, args: given, session, cwd }) {
     requestId(id);
+    const args = hideInArgs(given);
     nullOr(session, 'string', 'session', 'chữ');
     return store.enqueue(async () => {
       const old = store.replyOf(id);
