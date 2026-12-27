@@ -3,7 +3,7 @@
 An AI agent writes its own workflow for a job. Code makes it follow that workflow. The owner watches live on a local page and makes the decisions.
 Top priority: every text is very short, complete, with exact keywords. Code, comments, docs: English. UI and agent-facing messages: Vietnamese with full diacritics.
 
-`src/contract.mjs` holds every constant, limit, regex, label and error message named here in `CAPS` or `code()`. Import them, never copy them. If this file and contract.mjs disagree on a value, contract.mjs wins. Flows (the saved workflow per kind of job): `docs/FLOWS.md`.
+`src/contract.mjs` holds every constant, limit, regex, label and error message named here in `CAPS` or `code()`. Import them, never copy them. If this file and contract.mjs disagree on a value, contract.mjs wins. Flows (the saved workflow per kind of job): `docs/FLOWS.md`. Evidence files, `wf run`: `docs/EVIDENCE.md`.
 Stack: macOS, Node >= 24, ESM, no dependencies, no build step.
 
 ## 1. Parts and owners
@@ -44,7 +44,7 @@ A loads C's modules with `await import()` at first use, so A runs before C is fi
 ## 3. Schema
 
 ```
-Run      id goal kind cwd session|null rev seq status flow|null steps[] decisions[] agents[] events[] createdAt updatedAt
+Run      id goal kind cwd session|null rev seq status flow|null steps[] decisions[] agents[] files[] events[] createdAt updatedAt
 Step     id title deps[] gate accept|null status try actor|null note|null evidence|null reason|null startedAt|null endedAt|null updatedAt
 Decision id step try kind q why options[{label,effect}] rec|null answer|null{option|null,note|null} status askedAt answeredAt|null
 Agent    id step try name kind status doing|null toolUseId|null agentId|null startedAt updatedAt endedAt|null
@@ -73,7 +73,7 @@ Text rules: every human or agent text goes through `checkText(field, value, at)`
 | take | | envelope `session` not null (`E_USAGE`) | `run.session`, no event; already that session: exit 0, no write |
 | start | pending | deps closed; gated: permit `gate` | running, `actor`, `startedAt`, `note` = `--note` or null |
 | note | running | | `note` |
-| done | running | note, evidence, no open decision on the step | done, `note`, `evidence`, `endedAt` |
+| done | running | note, evidence, no open decision on the step, `accept`: a file in this try (`E_PROOF`) | done, `note`, `evidence`, `endedAt` |
 | fail | running | reason | failed, `reason`, `endedAt`, its open decisions void |
 | skip | pending, failed | reason; gated: permit `skip` | skipped, `reason`, `endedAt`, its open decisions void, running cards lost |
 | retry | failed, done, running | no downstream step running (`E_BUSY`); `try >= MAX_FREE_TRIES`: permit `retry` | reset, below |
@@ -104,7 +104,7 @@ Decision: `q` = `permitQuestion(kind, title, try + 1)`, `why` = the agent text, 
 
 ## 5. Storage (A)
 
-- `WF_HOME`, default `~/.stepgate` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `server.lock`, `server.log`.
+- `WF_HOME`, default `~/.stepgate` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `files/<run>/<file>`, `server.lock`, `server.log`.
 - Run file: `{ v: PROTOCOL, run, meta: { requests: [{id, body}], gateIds: [stepId], removedIds: [stepId], delivered: [decisionId], gateStates?, stale? } }`. `meta` never leaves the server. `delivered` = answers the agent has received.
 - Write: temp file in `runs/`, fsync, rename, then reply and SSE. A failed write changes nothing in memory (`E_INTERNAL`).
 - Request ids: an accepted write stores `{id, body}` (body = the HTTP reply, exit 3 replies too), last `REQUESTS_MAX` per run. The same id again returns the stored body. Looked up across all runs, so a resent `new` makes no second run. Rejected commands and exit 3 replies without a write are not stored.
@@ -161,8 +161,8 @@ Exit codes `EXIT`: 0 ok, 2 rule or input, 3 waiting for the owner, 4 server. Res
 | `wf take <run>` | `r7k2 đã nhận` |
 | `wf start <ref> [--note T] [--as N]` | `r7k2/s3.1 bắt đầu: <title>` / `đạt khi: <accept>` |
 | the same, exit 3 (also skip, retry) | `chờ chủ chốt r7k2-d1: <q>` / `chạy: wf wait r7k2-d1, được duyệt thì chạy lại lệnh vừa rồi` |
-| `wf note <ref> "T" [--as N]` | `r7k2/s3.1 đã ghi` |
-| `wf done <ref> --note T --evidence T` | `r7k2/s3.1 xong` / `làm được: ...`, or `hết bước: wf finish r7k2` when all are closed |
+| `wf note <ref> "T" [--as N] [--file F]...` | `r7k2/s3.1 đã ghi` |
+| `wf done <ref> --note T --evidence T [--file F]...` | `r7k2/s3.1 xong` / `làm được: ...`, or `hết bước: wf finish r7k2` when all are closed |
 | `wf fail <ref> --reason T` | `r7k2/s3.1 lỗi: wf retry, wf skip hoặc wf ask` |
 | `wf skip <ref> --reason T` | `r7k2/s3.1 bỏ qua` / `làm được: ...` or `hết bước: ...`, as `done` |
 | `wf retry <ref> [--reason T]` | `r7k2/s3.2 làm lại` / `làm được: ...` |
@@ -190,7 +190,7 @@ Field names checked against the hooks reference (code.claude.com/docs/en/hooks) 
 Trimmed payload (missing = null): `{session_id, cwd, hook_event_name, source, tool_name, tool_use_id, agent_id, agent_type, stop_hook_active, background_tasks, tool_input: {description, subagent_type, command, file_path, pattern, url, query, task_id}, tool_response: {status, agentId}}`; each `tool_input` text is cut to 300 characters.
 
 **Guard (mode `guard`, PreToolUse of Bash).** Reads `.stepgate.json` in `CLAUDE_PROJECT_DIR`, else payload `cwd`: `{"guard": ["regex", ...]}`, compiled with flag `i`, tested on the full command.
-- No file, no `guard` key, or no match: no output. Command matches `WF_ONLY_RE`: no output. Broken JSON or regex: deny every command, `E_GUARD_CONFIG`.
+- No file, no `guard` key, or no match: no output. Command matches `WF_ONLY_RE` (reporting commands, never `wf run`): no output. Broken JSON or regex: deny every command, `E_GUARD_CONFIG`.
 - Match: ask the server with `pattern` = the matching regex. Any error or deadline: deny, `E_GUARD_DOWN`. `handleHook` returns null when an active run of this session has a step with `gate` true and status running (a gated step only runs after approval), else deny, `E_GUARD`.
 
 **handleHook.** Called inside the server's write queue, so `active` cannot be stale.
@@ -204,7 +204,7 @@ Trimmed payload (missing = null): `{session_id, cwd, hook_event_name, source, to
 |---|---|
 | SessionStart | `additionalContext`: at most 3 rule lines (a prompt with `wf brief` = worker: no `wf new`, no `wf take`; `wf guide` for agents without the Skill tool), one line per session run (`status` first line), the flows of the project, then `r7k2-d1 chủ chọn: ...` for each answered, not delivered decision, with a `delivered` command. No session run: a rule line that names `wf take <run>` and one line for each active run with the same `cwd`, without its answers. `source` `resume`: running cards of session runs with a `toolUseId` become lost |
 | PreToolUse Agent | `description` must match `AGENT_REF_RE`. Ref: an active run, current try (missing = current), step running. Name: `checkText('agentName')`, not used by a running card of that try (`E_AGENT_NAME`). Good: `agent start`, `kind` = `clip(subagent_type or 'general-purpose')`. No valid ref: deny (`E_AGENT_REF`, its `ref` = first running step of the session runs, else first ready one, else `<run>/<bước>`) only when a session run exists. Valid ref but wrong step, try or name: always deny with its own code |
-| PreToolUse, other tool with `agent_id` | `doing` = `clip("<tool> <short target>")` on that card (a command without its leading `cd` and `wf` calls; a pure `wf` call keeps the old text), when the text changed or `updatedAt` is older than `SIGNAL_MS`. Unknown id: into `held`, and `touch` the running steps that have a running card with `toolUseId` but no `agentId` |
+| PreToolUse, other tool with `agent_id` | `doing` = `clip("<tool> <short target>")` on that card (a command without its leading `cd` and `wf` calls, of `wf run` the inner command; a pure `wf` call keeps the old text), when the text changed or `updatedAt` is older than `SIGNAL_MS`. Unknown id: into `held`, and `touch` the running steps that have a running card with `toolUseId` but no `agentId` |
 | PostToolUse Agent | `status` `async_launched`: `link`, then apply what `held` has (`doing`; `stopped`: `done`). `completed`: `link` and `done`. Other status: `link` when `agentId` exists |
 | PostToolUse, other tool | With `agent_id`: as PreToolUse. Without: `touch` the running steps that have no running card. Every `touch`: session runs only, and only steps whose `updatedAt` is older than `SIGNAL_MS` |
 | UserPromptSubmit | Also fires when a background subagent reports. One context line for the session runs: progress, running refs, and the rule: a done step is true only while its inputs are; compare first, then `wf retry` the earliest affected step, `wf plan`, or go on. No session run: nothing |

@@ -39,6 +39,9 @@ ${JSON.stringify(NEW)}
 2. wf start <run/step> trước lệnh đầu, file đầu của bước đó.
 3. wf note <run/step.try> "đang làm gì, tới đâu" khi có tiến triển.
 4. wf done <run/step.try> --note "kết quả" --evidence "file:dòng, lệnh + kết quả, link".
+   Bằng chứng thật, bắt buộc với bước có accept (đạt khi):
+   - test, build, lệnh kiểm: wf run <run/step.try> -- <lệnh>. Tự ghi output, mã thoát, commit. Có | hay && thì: -- sh -c "...".
+   - ảnh, log: thêm --file <file> vào wf done hoặc wf note. Lưu ảnh ngoài repo.
    Lệnh riêng, sau khi đọc kết quả thật. Không gộp start và done của một bước.
 5. Hết bước: wf finish <run>. Lệnh này liệt kê điều khác với flow và bắt chốt flow, xem mục FLOW.
 

@@ -1,8 +1,8 @@
 // State machine. Pure: no clock, no I/O, the input entry is never changed. SPEC section 4.
 // entry = the stored form: { v, run, meta: { requests, gateIds, removedIds, delivered } }.
 import {
-  AGENT_ACTIONS, COMMANDS, COUNTS, ENV, EVENTS_MAX, EXIT, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
-  PERMIT_WHY, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, formatRef, parseRef, permitQuestion,
+  AGENT_ACTIONS, COMMANDS, COUNTS, ENV, EVENTS_MAX, EXIT, FILES_MAX, FILE_SOURCES, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
+  PERMIT_WHY, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, filesOf, formatRef, parseRef, permitQuestion,
 } from './contract.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -311,6 +311,7 @@ const HANDLERS = {
     const ref = refOf(run, step);
     const open = run.decisions.find((d) => d.step === step.id && d.status === 'open');
     if (open) throw new WfError('E_OPEN', { ref, decision: open.id });
+    if (step.accept && !filesOf(run, step).length) throw new WfError('E_PROOF', { ref });
     Object.assign(step, { status: 'done', note, evidence, endedAt: now, updatedAt: now });
     addEvent(run, now, 'done', step, { text: note, evidence });
     const ready = readyRefs(run);
@@ -452,7 +453,7 @@ export function createRun(id, args, { now, session = null, cwd, url, flow = null
   const steps = inheritAccept(parseSteps(args.steps, texts, base.filter((s) => s.gate).map((s) => s.id)), args.steps, base).map((s) => newStep(s, now));
   const run = {
     id, goal, kind, cwd, session, rev: 1, seq: 0, status: 'active',
-    flow: flow?.link ?? null, steps, decisions: [], agents: [], events: [], createdAt: now, updatedAt: now,
+    flow: flow?.link ?? null, steps, decisions: [], agents: [], files: [], events: [], createdAt: now, updatedAt: now,
   };
   const entry = { v: PROTOCOL, run, meta: { requests: [], gateIds: [], removedIds: [], delivered: [] } };
   rememberGates(entry);
@@ -470,6 +471,28 @@ export function runCommand(entry, cmd, args, { now, session = null, codeState = 
   if (!wrote) return { entry, wrote, body: body(entry.run, result) };
   finalize(draft, now);
   return { entry: draft, wrote, body: body(draft.run, result) };
+}
+
+/** One evidence file for a running step. The same content sent again is the same file. Returns {entry, file, wrote}. */
+export function addFile(entry, { ref: text, source, name, mtime = null, cmd = null, exit = null, ms = null, head = null, dirty = null, sha, size, type, tail }, now) {
+  if (entry.run.status !== 'active') throw new WfError('E_RUN_CLOSED', { run: entry.run.id });
+  const draft = structuredClone(entry);
+  const { run } = draft;
+  const step = target({ run }, { ref: text });
+  need(run, step, 'running');
+  if (!FILE_SOURCES.includes(source)) throw new WfError('E_TYPE', { field: 'source', need: FILE_SOURCES.join(', ') });
+  if (source === 'run' && (!Number.isInteger(exit) || !Number.isInteger(ms) || !cmd)) throw new WfError('E_TYPE', { field: 'exit', need: 'số' });
+  if (mtime !== null && Number.isNaN(Date.parse(mtime))) throw new WfError('E_TYPE', { field: 'mtime', need: 'giờ ISO' });
+  const same = filesOf(run, step).find((f) => f.sha === sha && f.source === source && f.cmd === (cmd && clip(cmd, 200)) && f.ms === ms);
+  if (same) return { entry, file: same, wrote: false };
+  if (filesOf(run, step).length >= FILES_MAX) throw new WfError('E_FILES', { ref: refOf(run, step), max: FILES_MAX });
+  const file = {
+    id: `f${run.files.length + 1}`, step: step.id, try: step.try, source, name: clip(name, 60) || 'file', type, size, sha, tail,
+    old: mtime !== null && mtime < step.startedAt, cmd: cmd && clip(cmd, 200), exit, ms, head: head && clip(head, 40), dirty, at: now, gone: false,
+  };
+  run.files.push(file);
+  step.updatedAt = now;
+  return { entry: finalize(draft, now), file, wrote: true };
 }
 
 /** The run a flow was saved from. Works on a finished run too. Returns {entry, body}. */

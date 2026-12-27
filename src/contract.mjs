@@ -58,6 +58,11 @@ export const FLOW_VERSIONS_MAX = 50; // per flow, oldest dropped
 export const REQUESTS_MAX = 200; // remembered request ids per run
 export const CLOSED_RUNS_MAX = 50; // closed runs in GET /api/runs
 export const BODY_MAX = 262144; // bytes
+export const FILE_MAX = 10485760; // bytes of one evidence file
+export const FILES_MAX = 30; // evidence files per try of a step: a full one always has what `done` needs
+export const LOG_HEAD = 200000; // characters kept of the output of `wf run`
+export const LOG_TAIL = 800000;
+export const TAIL_LINES = 6; // last lines of a text file, shown on the page
 export const WAIT_MAX_S = 25; // one long poll
 export const SSE_PING_MS = 15000;
 export const START_WAIT_MS = 5000; // CLI waits this long for a server it started
@@ -115,10 +120,12 @@ export const PERMIT_WHY = Object.freeze({
 }); // used when the agent gave no text; skip always has a reason
 
 export const FLOW_VERDICTS = Object.freeze(['saved', 'keep', 'none']); // run.flow.verdict, null while undecided
+export const FILE_SOURCES = Object.freeze(['run', 'file']); // recorded by `wf run`, or handed in by the agent
 export const RUN_ID_RE = /^r[0-9a-z]{3,5}$/;
 export const STEP_ID_RE = /^[a-z][a-z0-9_-]{0,15}$/;
 export const DECISION_ID_RE = /^(r[0-9a-z]{3,5})-d([1-9]\d*)$/; // group 1 = run id
 export const AGENT_ID_RE = /^a[1-9]\d*$/; // unique inside one run
+export const FILE_ID_RE = /^f[1-9]\d*$/; // unique inside one run
 export const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 // Titles that force gate: true. Test only on NFC text. \b does not work next to "á".
 export const GATE_RE = /(?<![\p{L}\p{N}])(?:prod|production|publish|release|migrate|delete|xoá|xóa|phát\s+hành)(?![\p{L}\p{N}])/iu;
@@ -131,8 +138,8 @@ export const flowKey = (kind) => {
 export const FLOW_DETAIL_RE = /(?<![\p{L}\p{N}.])(?:v\d+(?:\.\d+)+|v\d{2,}|\d+\.\d+\.\d+|(?:alpha|beta|rc)[.-]?\d+|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}|\d{2,}\/\d{2,}|[\w./-]+\.\w+:\d+)(?![\p{L}\p{N}])|#\d+/iu;
 // Agent tool description: "[r7k2/s3.2] Tên ngắn" -> group 1 = ref, group 2 = agent name.
 export const AGENT_REF_RE = /^\[([^\]\s]+)\]\s*(.*)$/u;
-// One plain wf command: never blocked by the Bash guard.
-export const WF_ONLY_RE = /^\s*wf\s[^;&|`$<>()\n\r]*$/;
+// One plain wf command that only reports: never blocked by the Bash guard. `wf run` is not one, it runs what follows.
+export const WF_ONLY_RE = /^[ \t]*wf[ \t]+(?:new|plan|take|start|note|done|fail|skip|retry|agent|ask|wait|status|brief|finish|cancel|flow|ui|guide)(?:[ \t][^;&|`$<>()\n\r]*)?$/;
 
 export const EXIT = Object.freeze({ ok: 0, rule: 2, waiting: 3, server: 4 });
 
@@ -162,6 +169,7 @@ export const ERRORS = Object.freeze({
   E_NO_AGENT: e(2, 404, '{ref}: không có agent "{agent}" đang chạy'),
   E_NO_FLOW: e(2, 404, '{kind}: chưa có flow, xem wf flow'),
   E_NO_VERSION: e(2, 404, '{kind}: không quay lại được bản v{n}'),
+  E_NO_FILE: e(2, 404, '{file}: không có file này, hoặc đã dọn'),
   E_ROUTE: e(2, 404, '{what}: không có đường dẫn này'),
   // rules
   E_RUN_CLOSED: e(2, 409, '{run}: đã đóng, tạo run mới bằng wf new'),
@@ -171,6 +179,8 @@ export const ERRORS = Object.freeze({
   E_OPEN: e(2, 409, '{ref}: {decision} chưa được chốt, chạy wf wait {decision}'),
   E_NEED_NOTE: e(2, 409, '{ref}: chủ đã từ chối {decision}, thêm {flag} nói đã đổi gì'),
   E_STALE: e(2, 409, '{ref}: duyệt hết hiệu lực, code đã đổi sau khi xin ({what}). wf retry bước hết đúng, hoặc kiểm bản mới rồi wf start với --note mới'),
+  E_PROOF: e(2, 409, '{ref}: "đạt khi" cần bằng chứng thật. Lệnh: wf run {ref} -- <lệnh>. Ảnh, log: wf done ... --file <file>'),
+  E_FILES: e(2, 409, '{ref}: đã đủ {max} file bằng chứng, wf done được rồi'),
   E_BUSY: e(2, 409, '{ref}: bước sau {step} đang chạy, chờ xong hoặc wf fail trước'),
   E_UNFINISHED: e(2, 409, '{run}: còn {steps}, làm xong hoặc wf cancel'),
   E_REV: e(2, 409, '{run}: plan đang ở rev {rev}, xem wf status {run} rồi sửa lại'),
@@ -200,6 +210,7 @@ export const ERRORS = Object.freeze({
   E_ORIGIN: e(2, 403, 'Origin lạ'),
   E_HEADER: e(2, 403, 'cần Content-Type application/json và X-Stepgate: 1'),
   E_OWNER: e(2, 403, 'chỉ chủ trả lời được, trên trang web'),
+  E_FILE_BIG: e(2, 413, '{file}: quá {max} MB, nộp bản nhỏ hơn'),
   E_BODY: e(2, 413, 'nội dung quá lớn'),
   // server
   E_DOWN: e(4, 503, 'không mở được server: chạy wf serve ở terminal ngoài sandbox, xem {log}'),
@@ -308,6 +319,9 @@ export function deriveSteps(run) {
     }];
   }));
 }
+
+/** Evidence of a step in its current try. */
+export const filesOf = (run, step) => run.files.filter((f) => f.step === step.id && f.try === step.try);
 
 export const progressOf = (run) => ({ done: run.steps.filter(closed).length, total: run.steps.length });
 export const openCount = (run) => run.decisions.filter((d) => d.status === 'open').length;

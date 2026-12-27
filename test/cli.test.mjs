@@ -132,6 +132,7 @@ test('the whole story: exact lines and exit codes', async () => {
     `- nhận việc: wf agent ${r}/s2.1 start --as "Sửa API"`,
     `- mỗi khi đổi việc: wf agent ${r}/s2.1 doing "đang làm gì" --as "Sửa API"`,
     `- có kết quả: wf note ${r}/s2.1 "kết quả, số đo" --as "Sửa API"`,
+    `- bằng chứng: wf run ${r}/s2.1 -- <lệnh kiểm>; ảnh, log: wf note ${r}/s2.1 "..." --file <file>`,
     `- xong: wf agent ${r}/s2.1 done --as "Sửa API" (hỏng: fail)`,
     `Cần chủ chọn: wf ask ${r}/s2.1 -f <file>. Không gọi wf done: người giao kiểm rồi đóng bước.`,
     'Giới hạn: doing 60, note 80 ký tự, một dòng.',
@@ -387,7 +388,9 @@ test('flow: list, show, save and the verdict of finish', async () => {
   const steps = [{ id: 'a', title: 'Dựng bản mới', accept: 'Mở được app' }, { id: 'g', title: 'Đưa lên cửa hàng', deps: ['a'], gate: true }];
   await w.ok(['flow'], ['chưa có flow nào']);
   const r = await w.create({ goal: 'Ra bản mới', kind: 'release', steps });
-  for (const id of ['a']) { await w.wf(['start', `${r}/${id}`]); await w.wf(['done', `${r}/${id}.1`, '--note', 'x', '--evidence', 'y']); }
+  await w.wf(['start', `${r}/a`]);
+  await w.wf(['run', `${r}/a`, '--', 'true']);
+  await w.wf(['done', `${r}/a.1`, '--note', 'x', '--evidence', 'y']);
   await w.wf(['start', `${r}/g`]);
   await w.answer(`${r}-d1`, { option: 0 });
   await w.wf(['start', `${r}/g`]);

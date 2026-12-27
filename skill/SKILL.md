@@ -20,7 +20,7 @@ Quên cú pháp: `wf --help`. Mất dấu: `wf status`.
 
 ## 2. Tạo run
 Dự án có flow cùng loại việc: `wf flow <loại>` in sẵn JSON. Chỉnh cho việc này, giữ `id` bước và `"flow": số bản`. Loại mới: `"flow": "new"`.
-`accept` = bước đạt khi nào, kiểm được bằng mắt hoặc lệnh. Chỉ ghi khi tên bước chưa nói đủ.
+`accept` = bước đạt khi nào, kiểm được bằng mắt hoặc lệnh. Chỉ ghi khi tên bước chưa nói đủ; bước chỉ để hỏi chủ thì không cần.
 Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không heredoc: guard có thể chặn.
 ```json
 {"goal": "Sửa lỗi giỏ hàng mất món khi đăng nhập", "kind": "bug", "steps": [
@@ -36,6 +36,9 @@ Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không here
 1. `wf start r7k2/s1` trước lệnh đầu, file đầu của bước đó. Chủ theo dõi trực tiếp: làm trước báo sau là sai.
 2. `wf note r7k2/s1.1 "..."` khi có tiến triển.
 3. `wf done r7k2/s1.1 --note "kết quả" --evidence "bằng chứng"` ngay khi xong, bằng lệnh riêng sau khi đọc kết quả thật.
+   **Bằng chứng là thứ chủ mở ra xem được, không phải lời kể.** Bước có `accept` thì bắt buộc:
+   - Test, build, lệnh kiểm: `wf run r7k2/s1.1 -- npm test` tự ghi output, mã thoát, commit. Có `|` hay `&&`: `-- sh -c "..."`.
+   - Giao diện, máy thật: chụp màn hình, thêm `--file <ảnh>` vào `wf done` hoặc `wf note`. Lưu ảnh ngoài repo: file lạ trong repo làm lần duyệt hết hiệu lực.
    Không gộp start và done của một bước vào một lệnh: bằng chứng viết trước khi chạy là bịa.
 4. Hỏng: `wf fail <ref> --reason "..."`, rồi `wf retry` với cách khác, `wf skip` hoặc `wf ask`.
 5. Bước cổng: `wf start r7k2/s5 --note "a1b2c3: test 42/42, dev chạy tốt"`. Chủ duyệt theo dòng này: ghi bản nào, đã kiểm gì.

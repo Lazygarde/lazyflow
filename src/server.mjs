@@ -5,14 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
+  APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, FILE_MAX, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
   WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
 } from './contract.mjs';
-import { answerDecision, checkSavable, createRun, gateState, linkFlow, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
+import { addFile, answerDecision, checkSavable, createRun, gateState, linkFlow, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
+import { dropFiles, filePath, makeFilesDir, readEvidence, shaOf, tailOf, typeOf } from './evidence.mjs';
 import { currentOf, finishFlow, flowId, flowName, pickFlow, revertFlow, saveFlow } from './flows.mjs';
 import { changedSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
-import { logPath, makeHome, openStore } from './store.mjs';
+import { logPath, makeHome, openStore, writeAtomic } from './store.mjs';
 
 const STALE_MS = 2000; // a live server answers /health within this time
 const CLOSE_MS = 1000; // a client that never ends its request is cut after this
@@ -77,16 +78,21 @@ function dropLock(file, text) {
 
 // ---- requests ----
 
-async function readBody(req) {
+async function readBytes(req, max, error) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > BODY_MAX) throw new WfError('E_BODY');
+    if (size > max) throw error;
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req) {
+  const bytes = await readBytes(req, BODY_MAX, new WfError('E_BODY'));
   let body;
-  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (err) {
+  try { body = JSON.parse(bytes.toString('utf8')); } catch (err) {
     throw new WfError('E_JSON', { what: clip(err.message, 80) });
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new WfError('E_TYPE', { field: 'body', need: '{...}' });
@@ -237,6 +243,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       }
       const { entry, body, wrote } = runCommand(entryOf(runId), cmd, args, ctx);
       if (wrote) await store.commit(entry, { id, body });
+      if (cmd === 'finish' || cmd === 'cancel') sweepFiles();
       return body;
     });
   }
@@ -262,6 +269,45 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       await store.commit(entry, { id, body });
       return body;
     });
+  }
+
+  /** The file first: a crash in between leaves bytes that the next upload with this id replaces. */
+  function upload(meta, bytes) {
+    return store.enqueue(async () => {
+      const id = parseRef(meta.ref).run;
+      const type = typeOf(bytes);
+      const added = addFile(entryOf(id), { ...meta, type, size: bytes.length, sha: shaOf(bytes), tail: type === 'text/plain' ? tailOf(bytes) : [] }, now());
+      if (added.wrote) {
+        await makeFilesDir(home, id);
+        await writeAtomic(filePath(home, id, added.file.id), bytes);
+        await store.commit(added.entry);
+      }
+      return { ok: true, data: { run: id, file: added.file } };
+    });
+  }
+
+  /** Evidence is large: only the newest closed runs keep theirs. The record stays, marked as gone. */
+  function sweepFiles() {
+    return store.enqueue(async () => {
+      const closed = store.all().filter((e) => e.run.status !== 'active').sort((a, b) => (a.run.updatedAt < b.run.updatedAt ? 1 : -1));
+      for (const entry of closed.slice(CLOSED_RUNS_MAX)) {
+        if (!entry.run.files.some((f) => !f.gone)) continue;
+        await store.commit({ ...entry, run: { ...entry.run, files: entry.run.files.map((f) => ({ ...f, gone: true })) } });
+        await dropFiles(home, entry.run.id);
+      }
+    }).catch((err) => log(`sweep: ${err.stack}`));
+  }
+
+  async function sendFile(res, runId, id) {
+    const file = entryOf(runId).run.files.find((f) => f.id === id);
+    if (!file || file.gone) throw new WfError('E_NO_FILE', { file: clip(id, 20) });
+    let bytes;
+    try { bytes = await readEvidence(home, runId, file.id); } catch { throw new WfError('E_NO_FILE', { file: file.name }); }
+    res.writeHead(200, {
+      'Content-Type': file.type === 'text/plain' ? 'text/plain; charset=utf-8' : file.type, 'Content-Length': bytes.length,
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+    res.end(bytes);
   }
 
   /** From the page only, like an answer. */
@@ -399,11 +445,22 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
         if (!store.flow(flow)) throw new WfError('E_NO_FLOW', { kind: clip(flow, 40) });
         return sendJson(res, 200, store.flow(flow));
       }
+      const [, fileRun, file] = /^\/api\/files\/([^/]+)\/([^/]+)$/.exec(path) ?? [];
+      if (file) return sendFile(res, fileRun, file);
       const decision = part(/^\/api\/decisions\/([^/]+)$/);
       if (decision) return sendDecision(res, decision, query.get('wait'));
       throw unknown();
     }
     const decision = part(/^\/api\/decisions\/([^/]+)\/answer$/);
+    if (req.method === 'POST' && path === '/api/files') {
+      if (req.headers[HEADER.toLowerCase()] !== '1' || req.headers['content-type'] !== 'application/octet-stream') throw new WfError('E_HEADER');
+      let meta;
+      try { meta = JSON.parse(query.get('meta')); } catch { throw new WfError('E_JSON', { what: 'meta' }); }
+      if (meta === null || typeof meta !== 'object') throw new WfError('E_TYPE', { field: 'meta', need: '{...}' });
+      const bytes = await readBytes(req, FILE_MAX, new WfError('E_FILE_BIG', { file: clip(meta.name, 60), max: FILE_MAX / 1048576 }));
+      if (!bytes.length) throw new WfError('E_EMPTY', { field: 'file' });
+      return sendJson(res, 200, await upload(meta, bytes));
+    }
     const reverted = part(/^\/api\/flows\/([^/]+)\/revert$/);
     if (req.method !== 'POST' || !(decision || reverted || path === '/api/cmd' || path === '/api/hook')) throw unknown();
     const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
@@ -475,6 +532,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       });
     });
     server.on('error', (err) => log(`server: ${err.stack}`));
+    sweepFiles();
   } catch (err) {
     clearInterval(ping);
     clearInterval(gateCheck);

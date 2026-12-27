@@ -15,7 +15,8 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - Hook không báo hết mọi việc: `TaskStop` không bắn `SubagentStop`, nên thẻ được đóng ở `PostToolUse` của `TaskStop`.
 - Duyệt chỉ có giá trị cho đúng code lúc xin (`src/gitstate.mjs`): code đổi thì câu hỏi hoặc lần duyệt tự hết hiệu lực (`E_STALE`). Không kiểm nữa khi bước đã chạy; thư mục ngoài git thì không kiểm.
 - Flow (`docs/FLOWS.md`): mỗi dự án + loại việc có một quy trình lưu lại, nhiều bản, ở `~/.stepgate/flows`. `wf new` bắt đọc bản hiện tại, `wf finish` bắt chốt giữ, cải thiện hay không lưu. Lưu tự động, chủ quay lại bản cũ trên trang.
-- `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Tool chưa tự kiểm điều này, agent tự nói trong bằng chứng.
+- `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Bước có `accept` chỉ đóng được khi có file thật.
+- Bằng chứng (`docs/EVIDENCE.md`): `wf run` tự ghi output, mã thoát, commit; `--file` nhận ảnh, log. File nằm ở `~/.stepgate/files`. Chỉ ảnh được gửi như ảnh, còn lại là chữ thuần, vì trang này có nút Duyệt. `wf run` không được miễn guard.
 - `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
 
 | Phần | File |
@@ -23,16 +24,19 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Luật, trạng thái | `src/core.mjs`, `src/contract.mjs` |
 | Server, lưu trữ, CLI | `src/server.mjs`, `src/store.mjs`, `src/client.mjs`, `bin/wf.mjs` |
 | Flow | `src/flows.mjs`, `docs/FLOWS.md` |
+| Bằng chứng | `src/recorder.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
 | Trang web | `web/` |
 | Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 156/156.
+- `npm test`: 167/167.
 - Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
 - Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
+- Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.
 - Chưa thử: chờ chốt nhiều giờ, `pi`, Safari/Firefox, việc 1-2 bước có bị tạo run thừa không.
 - Hạn chế đã biết:
+  - File chứng minh có làm, không chứng minh làm đúng: agent vẫn chọn lệnh và ảnh nào để nộp.
   - Là cổng quy trình, không phải lớp bảo mật.
   - Subagent foreground không hiện việc đang làm, trừ khi nó tự gọi `wf agent ... doing`.
   - Trên điện thoại, bảng chi tiết che nút chốt, phải bấm "Đóng".

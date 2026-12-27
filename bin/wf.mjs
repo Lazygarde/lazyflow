@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ENV, EXIT, WfError, clip, flowKey, parseRef } from '../src/contract.mjs';
-import { briefLines, connect, exitOf, findServer, settings, statusHead, statusLines, waitLines } from '../src/client.mjs';
+import { briefLines, connect, exitOf, fileLine, findServer, runningRef, settings, statusHead, statusLines, waitLines } from '../src/client.mjs';
 
 const { env, stdin, stdout, stderr } = process;
 const STOP_WAIT_MS = 5000;
@@ -15,8 +15,9 @@ const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, ch�
   wf plan <run> --rev N [-f file]          JSON {steps}: cả danh sách mới
   wf take <run>                            phiên này nhận làm tiếp run
   wf start <ref> [--note T] [--as N]
-  wf note <ref> "T" [--as N]
-  wf done <ref> --note T --evidence T
+  wf run <ref> -- <lệnh>                   chạy lệnh, tự ghi output và mã thoát làm bằng chứng
+  wf note <ref> "T" [--as N] [--file F]...
+  wf done <ref> --note T --evidence T [--file F]...   ảnh, log làm bằng chứng
   wf fail <ref> --reason T
   wf skip <ref> --reason T
   wf retry <ref> [--reason T]
@@ -42,8 +43,9 @@ const CALLS = {
   plan: { pos: [1, 1], opts: { '--rev': true, '-f': false } },
   take: { pos: [1, 1] },
   start: { pos: [1, 1], opts: { '--note': false, '--as': false } },
-  note: { pos: [2, 2], opts: { '--as': false } },
-  done: { pos: [1, 1], opts: { '--note': true, '--evidence': true } },
+  note: { pos: [2, 2], opts: { '--as': false }, many: ['--file'] },
+  done: { pos: [1, 1], opts: { '--note': true, '--evidence': true }, many: ['--file'] },
+  run: { pos: [1, 1] },
   fail: { pos: [1, 1], opts: { '--reason': true } },
   skip: { pos: [1, 1], opts: { '--reason': true } },
   retry: { pos: [1, 1], opts: { '--reason': false } },
@@ -72,19 +74,24 @@ function parseCall([name, ...words]) {
   if (['--help', '-h', 'help'].includes(name)) return { help: true };
   if (name === undefined) throw usage('wf');
   if (!Object.hasOwn(CALLS, name)) throw usage(`wf ${clip(name, 40)}`);
-  const { pos: [min, max], opts: known = {}, flags = [] } = CALLS[name];
-  const call = { name, pos: [], opts: {}, json: false };
+  const { pos: [min, max], opts: known = {}, flags = [], many = [] } = CALLS[name];
+  const call = { name, pos: [], opts: {}, json: false, files: [] };
+  if (name === 'run' && words.includes('--')) { // what follows belongs to the command
+    call.words = words.slice(words.indexOf('--') + 1);
+    words = words.slice(0, words.indexOf('--'));
+  }
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i];
     const [, long, inline] = /^(--[a-z-]+)=(.*)$/su.exec(word) ?? [];
     if (word === '--help' || word === '-h') return { help: true };
     if (word === '--json') call.json = true;
     else if (flags.includes(word)) call.opts[word] = true;
+    else if (long && many.includes(long)) call.files.push(inline);
     else if (long && Object.hasOwn(known, long)) call.opts[long] = inline;
-    else if (Object.hasOwn(known, word)) {
+    else if (Object.hasOwn(known, word) || many.includes(word)) {
       i += 1;
       if (i >= words.length) throw usage(`wf ${name}: ${word} thiếu giá trị`);
-      call.opts[word] = words[i];
+      if (many.includes(word)) call.files.push(words[i]); else call.opts[word] = words[i];
     } else if (/^--?[a-z][a-z-]*$/.test(word)) throw usage(`wf ${name} ${word}`);
     else call.pos.push(word);
   }
@@ -192,6 +199,18 @@ const LOCAL = {
     const lines = reply.status === 200 ? briefLines(reply.body, ref, call.opts['--as']) : [];
     return show(call, reply, () => lines);
   },
+  async run(call) {
+    if (!call.words?.length) throw usage('wf run: thiếu lệnh, viết wf run <ref> -- <lệnh>');
+    const client = await connect(env);
+    const { run } = parseRef(call.pos[0]);
+    const reply = await client.get(runPath(run));
+    if (reply.status !== 200) return show(call, reply, null);
+    const ref = runningRef(reply.body, call.pos[0]);
+    const { record } = await import('../src/recorder.mjs');
+    const done = await record(call.words, { cwd: process.cwd(), stdout, stderr });
+    const saved = await client.upload(ref, done);
+    return show(call, saved, (body) => [fileLine(body.data.file)], done.exit);
+  },
   async flow(call) {
     const [kind, run] = call.pos;
     if (run !== undefined && kind !== 'save') throw usage(`wf flow ${clip(kind, 20)}`);
@@ -261,8 +280,16 @@ for (const name of ['install', 'uninstall']) {
 
 async function sendCommand(call) {
   const args = await COMMAND_ARGS[call.name](call);
-  const reply = await (await connect(env)).command(call.name, args);
-  return show(call, reply, (body) => body.lines, reply.body.exit);
+  const uploads = call.files.length ? await import('../src/recorder.mjs').then(({ fromFile }) => call.files.map((f) => fromFile(f, call.name))) : [];
+  const client = await connect(env);
+  const lines = [];
+  for (const file of uploads) {
+    const saved = await client.upload(args.ref, file);
+    if (saved.status !== 200) return show(call, saved, null);
+    lines.push(fileLine(saved.body.data.file));
+  }
+  const reply = await client.command(call.name, args);
+  return show(call, reply, (body) => [...lines, ...body.lines], reply.body.exit);
 }
 
 async function main(words) {
@@ -281,7 +308,8 @@ try {
     stderr.write(`${err.stack}\n`);
     process.exitCode = EXIT.server;
   } else {
-    if (words.includes('--json')) stdout.write(`${JSON.stringify({ ok: false, error: err })}\n`);
+    const own = words[0] === 'run' && words.includes('--') ? words.slice(0, words.indexOf('--')) : words;
+    if (own.includes('--json')) stdout.write(`${JSON.stringify({ ok: false, error: err })}\n`);
     else stderr.write(`${[err.message, ...(err.more ?? [])].join('\n')}\n`);
     process.exitCode = err.exit;
   }

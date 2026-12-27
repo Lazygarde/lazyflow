@@ -54,7 +54,12 @@ function shortUrl(url) {
 const LEAD_RE = /^\s*(?:wf|cd)\s(?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|>&\d|[^"';&|\n])*(?:&&|\|\||[;|\n]|$)/;
 function workOf(command) {
   let rest = command;
-  while (LEAD_RE.test(rest)) rest = rest.replace(LEAD_RE, '');
+  for (;;) {
+    const inner = /^\s*wf\s+run\s[^;&|\n]*?\s--\s+/.exec(rest); // `wf run` does the work itself
+    if (inner) return rest.slice(inner[0].length).trim();
+    if (!LEAD_RE.test(rest)) break;
+    rest = rest.replace(LEAD_RE, '');
+  }
   return rest.trim();
 }
 

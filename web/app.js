@@ -1,6 +1,6 @@
 // stepgate page. Pure functions first (tested in Node), the DOM only below start().
 import {
-  APP, HEADER, LABELS, LIMITS, SILENT_MS, checkText, graphemes,
+  APP, HEADER, LABELS, LIMITS, SILENT_MS, checkText, filesOf, graphemes,
 } from '../src/contract.mjs';
 
 const MIN = 60000;
@@ -141,6 +141,24 @@ export const staleText = (run, step) => {
 
 export const cancelText = (run) => (run.status === 'cancelled'
   ? run.events.findLast((ev) => ev.type === 'cancel')?.text ?? null : null);
+
+/** What stands behind a gate: every closed step before it, with its files. {steps: [{step, files}], files, bare: titles without a file}. */
+export function proofBefore(run, id) {
+  const byId = new Map(run.steps.map((s) => [s.id, s]));
+  const found = new Set();
+  const visit = (x) => { for (const dep of byId.get(x)?.deps ?? []) if (!found.has(dep)) { found.add(dep); visit(dep); } };
+  visit(id);
+  const steps = run.steps.filter((s) => found.has(s.id) && s.status === 'done').map((step) => ({ step, files: filesOf(run, step) }));
+  return { steps: steps.filter((x) => x.files.length), files: steps.reduce((n, x) => n + x.files.length, 0), bare: steps.filter((x) => !x.files.length).map((x) => x.step.title) };
+}
+
+/** Who made a file, and what makes it weak. */
+export const fileFacts = (f) => [
+  f.source === 'run' ? 'wf ghi' : 'agent nộp',
+  f.head && `${f.head}${f.dirty ? ' + chưa commit' : ''}`,
+  f.source === 'run' && duration(f.ms),
+  f.gone && 'file đã dọn',
+].filter(Boolean).join(' · ');
 
 /** The flow line under the goal: {name, change}, or null when the job follows and leaves no flow. */
 export function flowText(run) {
@@ -390,6 +408,19 @@ function start() {
   const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { 'aria-hidden': 'true' }), label);
   const evidence = (text) => linkParts(text).map((p) => (p.href
     ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.text) : p.text));
+  const fileHref = (f) => (f.gone ? null : `/api/files/${state.run.id}/${f.id}`);
+  const fileItem = (f) => {
+    const image = f.type.startsWith('image/') && !f.gone;
+    const open = (...kids) => (f.gone ? h('span', null, ...kids) : h('a', { href: fileHref(f), target: '_blank', rel: 'noopener noreferrer', 'data-f': `file:${f.id}` }, ...kids));
+    return h('li', { key: f.id, class: image ? 'file image' : 'file' },
+      image && open(h('img', { src: fileHref(f), alt: f.name, width: '96', height: '96' })),
+      h('div', null,
+        h('span', { class: 'head' }, open(f.cmd ?? f.name), f.source === 'run' && h('b', { class: f.exit ? 'exit bad' : 'exit' }, `thoát ${f.exit}`)),
+        h('small', null, fileFacts(f)),
+        f.old && h('b', { class: 'quiet' }, 'File có trước khi bước bắt đầu'),
+        f.tail.length > 0 && h('details', null, h('summary', null, 'Cuối log'), h('pre', null, f.tail.join('\n')))));
+  };
+  const fileList = (files) => files.length > 0 && h('ul', { class: 'files' }, files.map(fileItem));
   const titleOf = (id) => state.run.steps.find((s) => s.id === id)?.title ?? id;
 
   function openStep(id) {
@@ -438,6 +469,15 @@ function start() {
       r.open > 0 && h('span', { class: 'badge' }, `${r.open} chờ bạn`)))));
   }
 
+  function proofBox(id) {
+    const { steps, files, bare } = proofBefore(state.run, id);
+    if (!files && !bare.length) return null;
+    return h('section', { key: 'proof', class: 'proofs' },
+      h('h4', null, `Bằng chứng: ${files} file`),
+      steps.map(({ step, files: list }) => h('div', { key: step.id }, h('span', { class: 'from' }, step.title), fileList(list))),
+      bare.length > 0 && h('p', { key: 'bare', class: 'bare' }, `Chỉ có lời agent: ${bare.join(', ')}`));
+  }
+
   function decisionCard(d, at) {
     const mine = draft(d.id);
     const gone = d.status !== 'open';
@@ -453,6 +493,7 @@ function start() {
         !gone && h('span', { class: 'age' }, `chờ ${duration(at - ms(d.askedAt))}`)),
       h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
       h('p', { key: 'why', class: 'why' }, d.why),
+      d.kind === 'gate' && known && proofBox(d.step),
       gone
         ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
         : h('div', { key: 'options', class: 'options' }, d.options.map((o, i) => h('button', {
@@ -516,7 +557,7 @@ function start() {
       s && h('dl', { key: 'facts' },
         s.accept && fact('Đạt khi', s.accept),
         s.note && fact(s.status === 'done' ? 'Kết quả' : 'Ghi chú', s.note),
-        s.evidence && fact('Bằng chứng', evidence(s.evidence)),
+        (s.evidence || filesOf(run, s).length > 0) && fact('Bằng chứng', s.evidence && evidence(s.evidence), fileList(filesOf(run, s))),
         s.reason && fact('Lý do', s.reason),
         s.actor && s.actor !== 'main' && fact('Người làm', s.actor),
         s.deps.length > 0 && fact('Cần xong trước', links(s.deps)),
@@ -533,6 +574,7 @@ function start() {
         h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', null,
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
+        t.try !== s?.try && h('div', { key: `f${t.try}` }, fileList(run.files.filter((f) => f.step === id && f.try === t.try))),
       ])));
   }
 

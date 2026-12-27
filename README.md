@@ -32,6 +32,14 @@ Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên
 - Từ chối thì ghi lý do vào **Dặn thêm**: agent phải sửa rồi xin lại.
 - Không có hạn giờ, không tự duyệt.
 
+## Bằng chứng
+
+Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xem ngay trên trang và cạnh nút Duyệt.
+- `wf ghi`: agent chạy lệnh qua `wf run`, tool tự lưu output, mã thoát, commit.
+- `agent nộp`: ảnh, log agent đưa lên. Yếu hơn; file có từ trước khi bước bắt đầu thì bị đánh dấu.
+- File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Log có thể chứa khoá: tool không tự che.
+- Đừng cho phép sẵn `Bash(wf *)`: `wf run` chạy được mọi lệnh.
+
 ## Flow: làm lần sau tốt hơn lần trước
 
 Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent lấy flow ra, chỉnh theo việc mới; xong việc thì giữ nguyên hoặc cải thiện thành bản mới.

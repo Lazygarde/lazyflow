@@ -94,7 +94,10 @@ export function deviations(run, version) {
     const known = new Set(version.steps.map((s) => s.id));
     const used = new Set(run.steps.map((s) => s.id));
     for (const s of run.steps) if (!known.has(s.id)) out.push(`thêm ${s.id} "${s.title}"`);
-    for (const s of version.steps) if (!used.has(s.id)) out.push(`bỏ ${s.id} "${s.title}"`);
+    for (const s of version.steps) {
+      if (!used.has(s.id)) out.push(`bỏ ${s.id} "${s.title}"`);
+      else if (s.accept && !run.steps.find((x) => x.id === s.id).accept) out.push(`bỏ "đạt khi" của ${s.id}: ${s.accept}`);
+    }
   }
   const said = { fail: 'lỗi', skip: 'bỏ qua', retry: 'làm lại', stale: 'duyệt hết hiệu lực' };
   for (const ev of run.events) {

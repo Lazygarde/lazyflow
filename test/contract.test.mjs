@@ -65,8 +65,8 @@ test('GATE_RE matches whole words only', () => {
 });
 
 test('WF_ONLY_RE never lets a second command through', () => {
-  assert.ok(c.WF_ONLY_RE.test('wf start r7k2/s4 --note "Đã thêm rollback"'));
-  for (const no of ['wf status; deploy', 'wf status && deploy', 'wf status | sh', 'wf note a "$(deploy)"', 'wf note a `deploy`', 'wf status\ndeploy', 'deploy', 'wfx deploy']) {
+  for (const yes of ['wf start r7k2/s4 --note "Đã thêm rollback"', 'wf status', ' wf  done a/b.1 --file x.png']) assert.ok(c.WF_ONLY_RE.test(yes), yes);
+  for (const no of ['wf status; deploy', 'wf status && deploy', 'wf status | sh', 'wf note a "$(deploy)"', 'wf note a `deploy`', 'wf status\ndeploy', 'deploy', 'wfx deploy', 'wf run a/s1 -- ./deploy.sh prod', 'wf  run a/s1 -- deploy', 'wf "run" a/s1 -- deploy', "wf 'run' a -- deploy", 'wf r\\un a -- deploy', 'wf --json run a -- deploy', 'wf statusx']) {
     assert.ok(!c.WF_ONLY_RE.test(no), no);
   }
 });
@@ -118,7 +118,7 @@ const time = (value, where, nullable = false) => (nullable && value === null) ||
 
 for (const [file, snap] of runs) {
   test(`${file} is a valid snapshot`, () => {
-    keys(snap, 'id goal kind cwd session rev seq status flow steps decisions agents events createdAt updatedAt now progress open', file);
+    keys(snap, 'id goal kind cwd session rev seq status flow steps decisions agents files events createdAt updatedAt now progress open', file);
     assert.match(snap.id, c.RUN_ID_RE);
     c.checkText('goal', snap.goal); c.checkText('kind', snap.kind);
     assert.ok(c.RUN_STATUS.includes(snap.status));
@@ -174,6 +174,11 @@ for (const [file, snap] of runs) {
       time(a.startedAt, a.id); time(a.updatedAt, a.id); time(a.endedAt, a.id, true);
       assert.equal(a.endedAt === null, a.status === 'running');
     }
+    for (const [i, f] of snap.files.entries()) {
+      keys(f, 'id step try source name type size sha tail old cmd exit ms head dirty at gone', f.id);
+      assert.equal(f.id, `f${i + 1}`);
+      assert.ok(byId.has(f.step) && f.try <= byId.get(f.step).try && c.FILE_SOURCES.includes(f.source));
+    }
     let seq = 0;
     for (const ev of snap.events) {
       keys(ev, 'seq at type step try actor text evidence decision', `event ${ev.seq}`);
@@ -213,9 +218,9 @@ test('runs.json lists the same runs, newest first', () => {
   assert.deepEqual(list.runs, want);
 });
 
-test('SPEC.md stays within 250 lines; it or FLOWS.md names every error code', () => {
+test('SPEC.md stays within 250 lines; it, FLOWS.md or EVIDENCE.md names every error code', () => {
   const spec = readFileSync(at('../docs/SPEC.md'), 'utf8');
-  const flows = readFileSync(at('../docs/FLOWS.md'), 'utf8');
+  const flows = ['FLOWS', 'EVIDENCE'].map((name) => readFileSync(at(`../docs/${name}.md`), 'utf8')).join();
   assert.ok(spec.trimEnd().split('\n').length <= 250);
   for (const code of Object.keys(c.ERRORS)) assert.ok((spec + flows).includes(code), `${code} is not in the docs`);
 });

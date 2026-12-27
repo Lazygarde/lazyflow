@@ -23,7 +23,7 @@ export function makeHome(path) {
   return realpathSync(path);
 }
 
-async function writeAtomic(file, text) {
+export async function writeAtomic(file, text) {
   const temp = `${file}.tmp`; // one queue, so one temp name per run is enough
   const handle = await open(temp, 'w', 0o600);
   try {
@@ -41,11 +41,12 @@ function readEntry(file, id) {
   if (entry.run.id !== id) throw new Error('id is not the file name');
   // Runs from before flows existed.
   entry.run.flow ??= null;
+  entry.run.files ??= [];
   for (const s of entry.run.steps) s.accept ??= null;
   toSnapshot(entry.run, entry.run.updatedAt);
   toListItem(entry.run);
   const { requests, gateIds, removedIds, delivered } = entry.meta;
-  if (![entry.run.events, requests, gateIds, removedIds, delivered].every(Array.isArray)) throw new Error('broken meta');
+  if (![entry.run.events, entry.run.files, requests, gateIds, removedIds, delivered].every(Array.isArray)) throw new Error('broken meta');
   return entry;
 }
 

@@ -586,6 +586,16 @@ function keep() {
   say(`kept: ${dir}`);
 }
 
+/** Real evidence: used without being told, and no accept without a file. */
+function checkEvidence(runs) {
+  const steps = runs.flatMap((r) => r.steps.filter((s) => s.status === 'done').map((s) => ({ r, s, files: r.files.filter((f) => f.step === s.id && f.try === s.try) })));
+  const files = runs.flatMap((r) => r.files);
+  check('the agent recorded commands with wf run', files.some((f) => f.source === 'run'), files.map((f) => `${f.step}.${f.try} ${f.source} ${f.cmd ?? f.name} ${f.exit ?? ''}`).join('; '));
+  const bare = steps.filter((x) => x.s.accept && !x.files.length).map((x) => `${x.r.id}/${x.s.id}`);
+  check('every done step with accept has a file', bare.length === 0, bare.join(', '));
+  console.log(`accept on ${steps.filter((x) => x.s.accept).length} of ${steps.length} done steps, files on ${steps.filter((x) => x.files.length).length}`);
+}
+
 /** Every text a person wrote or an agent wrote, for a strict reader. */
 function printTexts(run) {
   console.log(`\n${run.id} [${run.kind}] ${run.goal}`);
@@ -609,6 +619,7 @@ try {
   await watching;
   const runs = readRuns();
   if (OWN_SHELL) checkShell();
+  if (!worker && !FAKE) checkEvidence(runs);
   if (scenario === 'f') checkF(runs);
   else if (!worker) {
     const run = checkRun(runs);

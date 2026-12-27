@@ -375,6 +375,9 @@ test('client guard: when nothing is printed', async () => {
   assert.equal(await hook('guard', bash('deploy'), { CLAUDE_PROJECT_DIR: project({ other: 1 }) }), null, 'no guard key');
   assert.equal(await hook('guard', bash('ls'), { CLAUDE_PROJECT_DIR: guarded }), null, 'no match');
   assert.equal(await hook('guard', bash('wf start r7k2/s4 --note "deploy"'), { CLAUDE_PROJECT_DIR: guarded }), null, 'wf only');
+  for (const cmd of ['wf run r7k2/s1 -- ./deploy.sh', 'wf  run r7k2/s1 -- ./deploy.sh', 'wf "run" r7k2/s1 -- ./deploy.sh']) {
+    assert.match(JSON.stringify(await hook('guard', bash(cmd), { CLAUDE_PROJECT_DIR: guarded })), /E_GUARD_DOWN/, cmd);
+  }
   await stub(json({ ok: true, reply: null }), async (WF_PORT, seen) => {
     assert.equal(await hook('guard', bash('DEPLOY prod', { cwd: guarded }), { WF_PORT }), null, 'allowed; dir from cwd');
     assert.deepEqual([seen[0].body.mode, seen[0].body.pattern], ['guard', 'deploy']);

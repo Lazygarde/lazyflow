@@ -36,6 +36,9 @@ async function world(home = temp()) {
     async bad(code, cmd, args, extra) { const r = await w.cmd(cmd, args, extra); assert.equal(r.error?.code, code, JSON.stringify(r)); return r.error; },
     page: (path, body) => post(path, { id: randomUUID(), ...body }, { Origin: server.url }),
     noOrigin: (path, body) => post(path, { id: randomUUID(), ...body }),
+    file: (ref) => fetch(`${server.url}/api/files?meta=${encodeURIComponent(JSON.stringify({ ref, source: 'file', name: 'a.log' }))}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Stepgate': '1' }, body: 'đạt',
+    }),
     make: async (args = {}, extra) => (await w.ok('new', { goal: 'Việc', kind: 'bug', steps: STEPS, ...args }, extra)).data.run,
     /** Closes every step; gates are approved. */
     async work(run) {
@@ -48,6 +51,7 @@ async function world(home = temp()) {
           await w.page(`/api/decisions/${started.data.decision}/answer`, { option: 0, note: null });
           await w.ok('start', { ref: `${run}/${step.id}` });
         }
+        if (step.accept) await w.file(`${run}/${step.id}`);
         await w.ok('done', { ref: `${run}/${step.id}.${step.try}`, note: 'x', evidence: 'y' });
       }
     },

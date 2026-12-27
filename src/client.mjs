@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  APP, DEFAULT_PORT, ENV, ERRORS, EXIT, HEADER, HOST, LIMITS, PROTOCOL, START_WAIT_MS, WAIT_MAX_S, WfError,
-  checkText, deriveSteps, formatRef, parseRef,
+  APP, DEFAULT_PORT, ENV, ERRORS, EXIT, FILES_MAX, HEADER, HOST, LIMITS, PROTOCOL, START_WAIT_MS, WAIT_MAX_S, WfError,
+  checkText, deriveSteps, filesOf, formatRef, parseRef,
 } from './contract.mjs';
 import { homeFromEnv, logPath, makeHome } from './store.mjs';
 
@@ -19,8 +19,9 @@ const REPLY_MS = 30000; // more than any write needs
 /** One request on its own connection. Rejects with the socket error (`code`). */
 function http({ port, method = 'GET', path, body, timeout = REPLY_MS }) {
   return new Promise((resolve, reject) => {
-    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const headers = data ? { 'Content-Type': 'application/json', 'Content-Length': data.length, [HEADER]: '1' } : {};
+    const raw = Buffer.isBuffer(body);
+    const data = body === undefined ? null : raw ? body : Buffer.from(JSON.stringify(body));
+    const headers = data ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json', 'Content-Length': data.length, [HEADER]: '1' } : {};
     const req = httpRequest({ host: HOST, port, method, path, headers, agent: false }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -132,6 +133,7 @@ export async function connect(env) {
       method: 'POST', path: '/api/cmd',
       body: { id: randomUUID(), cmd, args, session: env[ENV.session] || null, cwd: process.cwd() },
     }),
+    upload: (ref, { bytes, meta }) => send({ method: 'POST', path: `/api/files?meta=${encodeURIComponent(JSON.stringify({ ref, ...meta }))}`, body: bytes }),
     /** Long polls until the decision is closed or `max` seconds are over (null = no limit). */
     async wait(id, max) {
       const until = max === null ? Infinity : Date.now() + max * 1000;
@@ -193,11 +195,29 @@ export function briefLines(run, text, as) {
     `- nhận việc: wf agent ${full} start --as ${name}`,
     `- mỗi khi đổi việc: wf agent ${full} doing "đang làm gì" --as ${name}`,
     `- có kết quả: wf note ${full} "kết quả, số đo" --as ${name}`,
+    `- bằng chứng: wf run ${full} -- <lệnh kiểm>; ảnh, log: wf note ${full} "..." --file <file>`,
     `- xong: wf agent ${full} done --as ${name} (hỏng: fail)`,
     `Cần chủ chọn: wf ask ${full} -f <file>. Không gọi wf done: người giao kiểm rồi đóng bước.`,
     `Giới hạn: doing ${LIMITS.doing}, note ${LIMITS.note} ký tự, một dòng.`,
   ];
 }
+
+/** Step of a ref that must be running, before `wf run` starts anything. Returns the full ref. */
+export function runningRef(run, text) {
+  const ref = parseRef(text);
+  const step = run.steps.find((s) => s.id === ref.step);
+  if (!step) throw new WfError('E_NO_STEP', { ref: text, run: run.id });
+  if (run.status !== 'active') throw new WfError('E_RUN_CLOSED', { run: run.id });
+  const full = formatRef({ run: run.id, step: step.id, try: step.try });
+  if (ref.try !== null && ref.try !== step.try) throw new WfError('E_OLD_TRY', { ref: text, current: full });
+  if (step.status !== 'running') throw new WfError('E_STATE', { ref: full, status: step.status, need: 'running' });
+  if (filesOf(run, step).length >= FILES_MAX) throw new WfError('E_FILES', { ref: full, max: FILES_MAX });
+  return full;
+}
+
+export const fileLine = (f) => (f.source === 'run'
+  ? `đã ghi ${f.id}: ${f.cmd}, thoát ${f.exit}, ${Math.round(f.ms / 1000)} s`
+  : `đã nộp ${f.id}: ${f.name}${f.old ? ', cảnh báo: file có trước khi bước bắt đầu' : ''}`);
 
 export function waitLines({ decision: { id, status, answer, options } }) {
   if (status === 'open') return [`${id} chưa chốt`];
