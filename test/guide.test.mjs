@@ -60,12 +60,12 @@ test('SKILL.md: frontmatter, mark, size', () => {
   assert.match(front, /^name: wf$/m);
   const description = JSON.parse(/^description: (.*)$/m.exec(front)[1]);
   assert.ok(c.graphemes(description).length <= 60, description);
-  assert.ok(body.split('\n').includes(c.SKILL_MARK));
+  assert.ok(body.split('\n').includes(c.SKILL_MARKS[0]));
   assert.ok(lineCount(skill) <= 105);
 });
 
 test('README.md: size and example guard', () => {
   assert.ok(lineCount(readme) <= 100);
   for (const [, block] of readme.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(block).guard.forEach((g) => [g.match ?? g, g.step ?? ''].forEach((re) => new RegExp(re, 'i')));
-  for (const word of ['wf install', 'wf uninstall', 'wf ui', '.stepgate.json', 'codex', 'pi', 'not a security layer', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
+  for (const word of ['wf install', 'wf uninstall', 'wf ui', '.lazyflow.json', 'codex', 'pi', 'not a security layer', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
 });

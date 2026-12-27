@@ -52,7 +52,7 @@ async function world(home = temp()) {
     done: (ref, ...more) => w.wf(['done', ref, '--note', 'x', '--evidence', 'y', ...more]),
     path: (name, content = 'x') => { writeFileSync(join(dir, name), content); return name; },
     upload: (meta, body, headers = {}) => fetch(`${server.url}/api/files?meta=${encodeURIComponent(JSON.stringify(meta))}`, {
-      method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream', 'X-Stepgate': '1', ...headers },
+      method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream', 'X-Lazyflow': '1', ...headers },
     }),
   };
   return w;
@@ -143,7 +143,7 @@ test('upload rules: header, size, count, closed run', async () => {
   const r = await w.run();
   const meta = { ref: `${r}/a`, source: 'file', name: 'x' };
   const code = async (res) => (await (await res).json()).error?.code;
-  assert.equal(await code(w.upload(meta, 'x', { 'X-Stepgate': '0' })), 'E_HEADER');
+  assert.equal(await code(w.upload(meta, 'x', { 'X-Lazyflow': '0' })), 'E_HEADER');
   assert.equal(await code(w.upload(meta, 'x', { 'Content-Type': 'text/plain' })), 'E_HEADER');
   assert.equal(await code(w.upload(meta, 'x', { Origin: 'http://evil.test' })), 'E_ORIGIN');
   assert.equal(await code(w.upload(null, 'x')), 'E_TYPE');

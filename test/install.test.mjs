@@ -56,7 +56,7 @@ test('fresh project: exact entries, no guard, skill copied', async () => {
   } });
   assert.ok(existsSync(hook('event').args[0]));
   assert.equal(readFileSync(p.skill, 'utf8'), readFileSync(join(root, 'skill/SKILL.md'), 'utf8'));
-  assert.match(out, /guard: off.*\.stepgate\.json.*wf install/);
+  assert.match(out, /guard: off.*\.lazyflow\.json.*wf install/);
   assert.match(out, /ln -s .*\/bin\/wf\.mjs ~\/\.local\/bin\/wf/);
   assert.ok(!existsSync(join(p.home, '.claude')) && !existsSync(join(p.home, '.local')));
   assert.deepEqual(readdirSync(join(p.project, '.claude')).sort(), ['settings.local.json', 'skills'], 'no temp file left');
@@ -71,9 +71,9 @@ test('fresh project: exact entries, no guard, skill copied', async () => {
   assert.match(await p.un({ yes: false }), /not installed/);
 });
 
-test('guard entry follows .stepgate.json', async () => {
-  const p = make({ '.stepgate.json': { guard: ['deploy'] } });
-  const file = join(p.project, '.stepgate.json');
+test('guard entry follows .lazyflow.json', async () => {
+  const p = make({ '.lazyflow.json': { guard: ['deploy'] } });
+  const file = join(p.project, '.lazyflow.json');
   assert.match(await p.in(), /guard: on, 1 regex/);
   assert.deepEqual(p.read().hooks.PreToolUse[1], guardEntry);
   assert.match(await p.in(), /^already installed/);
@@ -185,4 +185,14 @@ test('wf on PATH: no ln line', async () => {
   mkdirSync(bin);
   writeFileSync(join(bin, 'wf'), '', { mode: 0o755 });
   assert.ok(!(await p.in({ env: { HOME: p.home, PATH: `/usr/bin:${bin}` } })).includes('ln -s'));
+});
+
+test('a project set up under the old name keeps its guard; the new file wins', async () => {
+  const p = make({ '.stepgate.json': { guard: ['deploy'] } });
+  assert.match(await p.in(), /guard: on, 1 regex/);
+  assert.deepEqual(p.read().hooks.PreToolUse[1], guardEntry);
+  writeFileSync(join(p.project, '.stepgate.json'), '{');
+  await assert.rejects(p.in(), (err) => code('E_GUARD_CONFIG')(err) && err.message.includes('.stepgate.json is broken'));
+  writeFileSync(join(p.project, '.lazyflow.json'), '{"guard": ["a", "b"]}');
+  assert.match(await p.in(), /guard: on, 2 regex/);
 });

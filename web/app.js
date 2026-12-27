@@ -1,4 +1,4 @@
-// stepgate page. Pure functions first (tested in Node), the DOM only below start().
+// lazyflow page. Pure functions first (tested in Node), the DOM only below start().
 import {
   APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, MEMO_DAYS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, plural, reopenReason,
 } from '../src/contract.mjs';
@@ -1292,7 +1292,7 @@ function start() {
     ];
   }
 
-  const VISIT = 'stepgate.visit';
+  const VISIT = 'lazyflow.visit';
   /** Called while the page can be seen. A gap between two calls is an absence, also when the computer slept. */
   function seen(reset = false) {
     if (document.hidden) return;

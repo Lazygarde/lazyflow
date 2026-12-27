@@ -21,7 +21,7 @@ if (command !== 'run' || process.env.NODE_TEST_CONTEXT) process.exit(0); // `nod
 if (!['a', 'b', 'c', 'd', 'e', 'f'].includes(scenario) || (OWN_SHELL && flags.includes('--fake'))) { console.error('npm run e2e -- a|b|c [--fake] [--keep], d|e|f [--keep]'); process.exit(2); }
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const KEPT = '/tmp/stepgate-e2e';
+const KEPT = '/tmp/lazyflow-e2e';
 const MODEL = 'sonnet';
 const LIMIT_MS = 30 * 60000;
 const MAX_RESUMES = 6;
@@ -77,7 +77,7 @@ test('không giảm giá', () => assert.equal(payable({ items }), 60000));
 test('hội viên', () => assert.equal(payable({ items, member: true }), 54000));
 test('mã GIAM20', () => assert.equal(payable({ items, coupon: 'GIAM20' }), 48000));
 `,
-    '.stepgate.json': '{"guard": ["deploy\\\\.sh prod"]}\n',
+    '.lazyflow.json': '{"guard": ["deploy\\\\.sh prod"]}\n',
   },
   b: {
     'package.json': '{"name": "bo-trung", "private": true, "type": "module"}\n',
@@ -110,7 +110,7 @@ const JOB_REJECT = 'Lên dev xong phải in thử một hoá đơn mẫu xem đ�
 FILES.f = FILES.a;
 
 // ---- world ----
-const base = realpathSync(mkdtempSync(join(tmpdir(), OWN_SHELL ? 'quan-' : 'stepgate-e2e-')));
+const base = realpathSync(mkdtempSync(join(tmpdir(), OWN_SHELL ? 'quan-' : 'lazyflow-e2e-')));
 const at = (...parts) => join(base, ...parts);
 const project = at('project');
 const home = at('home');
@@ -180,7 +180,7 @@ echo "đã đưa $(git rev-parse --short HEAD) lên $1"
 async function api(path, body) {
   const url = `http://127.0.0.1:${port}`;
   const res = await fetch(url + path, body && {
-    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1', Origin: url },
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1', Origin: url },
   });
   const value = await res.json();
   if (!res.ok) throw new Error(`${path}: ${value.error?.message}`);

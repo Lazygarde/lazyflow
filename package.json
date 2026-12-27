@@ -1,5 +1,5 @@
 {
-  "name": "stepgate",
+  "name": "lazyflow",
   "version": "0.1.0",
   "private": true,
   "description": "An AI agent writes its own workflow; code makes it follow the workflow; the owner watches and decides.",

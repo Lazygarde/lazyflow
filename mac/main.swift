@@ -1,4 +1,4 @@
-// stepgate for macOS: the local page in a window, a menu bar item with the number of open decisions,
+// lazyflow for macOS: the local page in a window, a menu bar item with the number of open decisions,
 // and a notification for each new one. The page and the server stay the only place with rules.
 import AppKit
 import UserNotifications
@@ -62,7 +62,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1360, screen.width * 0.92), height: min(880, screen.height * 0.92)),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.title = "stepgate"
+    window.title = "lazyflow"
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 380, height: 480)
     window.center()
@@ -94,7 +94,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     while true {
       do {
         let health = try await fetch("health", as: Health.self)
-        guard health.app == "stepgate" else { throw URLError(.cannotParseResponse) }
+        guard health.app == "lazyflow" else { throw URLError(.cannotParseResponse) }
         misses = 0
         if !pageUp { pageUp = true; web.load(URLRequest(url: wanted)) }
         var request = URLRequest(url: URL(string: "api/events", relativeTo: base)!)
@@ -183,11 +183,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   private func showCount() {
     let count = waiting.count
-    let image = NSImage(systemSymbolName: count > 0 ? "checkmark.shield.fill" : "checkmark.shield", accessibilityDescription: "stepgate")
+    let image = NSImage(systemSymbolName: count > 0 ? "checkmark.shield.fill" : "checkmark.shield", accessibilityDescription: "lazyflow")
     image?.isTemplate = true
     item.button?.image = image
     item.button?.title = count > 0 ? " \(count)" : ""
-    item.button?.toolTip = count > 0 ? "Needs your decision: \(count)" : "stepgate"
+    item.button?.toolTip = count > 0 ? "Needs your decision: \(count)" : "lazyflow"
     NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     let menu = NSMenu()
     if waiting.isEmpty { menu.addItem(withTitle: "Nothing waits for you", action: nil, keyEquivalent: "") }
@@ -197,7 +197,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     }
     menu.addItem(.separator())
     if muted { menu.addItem(withTitle: "Turn on notifications…", action: #selector(openSettings), keyEquivalent: "") }
-    menu.addItem(withTitle: "Open stepgate", action: #selector(openWindow), keyEquivalent: "")
+    menu.addItem(withTitle: "Open lazyflow", action: #selector(openWindow), keyEquivalent: "")
     menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     item.menu = menu
   }
@@ -224,7 +224,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       holder.submenu = menu
       bar.addItem(holder)
     }
-    add("stepgate", [("Hide stepgate", #selector(NSApplication.hide(_:)), "h"), ("Quit stepgate", #selector(NSApplication.terminate(_:)), "q")])
+    add("lazyflow", [("Hide lazyflow", #selector(NSApplication.hide(_:)), "h"), ("Quit lazyflow", #selector(NSApplication.terminate(_:)), "q")])
     add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"),
       ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
     add("View", [("Reload", #selector(reload), "r"), ("Open in Browser", #selector(openInBrowser), "b")])
@@ -267,7 +267,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
 }
 
-/// `stepgate --icon out.png`: used by the build script.
+/// `lazyflow --icon out.png`: used by the build script.
 func drawIcon(to path: String) {
   let size = 1024
   let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,

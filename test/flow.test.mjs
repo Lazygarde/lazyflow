@@ -25,7 +25,7 @@ async function world(home = temp()) {
   cleanups.push(() => server.close());
   const cwd = temp();
   const post = async (path, body, headers = {}) => {
-    const res = await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1', ...headers }, body: JSON.stringify(body) });
+    const res = await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1', ...headers }, body: JSON.stringify(body) });
     return res.json();
   };
   const w = {
@@ -37,7 +37,7 @@ async function world(home = temp()) {
     page: (path, body) => post(path, { id: randomUUID(), ...body }, { Origin: server.url }),
     noOrigin: (path, body) => post(path, { id: randomUUID(), ...body }),
     file: (ref) => fetch(`${server.url}/api/files?meta=${encodeURIComponent(JSON.stringify({ ref, source: 'file', name: 'a.log' }))}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Stepgate': '1' }, body: 'đạt',
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Lazyflow': '1' }, body: 'đạt',
     }),
     make: async (args = {}, extra) => (await w.ok('new', { goal: 'Việc', kind: 'bug', steps: STEPS, ...args }, extra)).data.run,
     /** Closes every step; gates are approved. */

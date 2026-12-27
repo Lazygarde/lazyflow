@@ -314,7 +314,7 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 let dirs = 0;
 function project(config) {
   const dir = mkdtempSync(join(temp, `p${dirs++}-`));
-  if (config !== undefined) writeFileSync(join(dir, '.stepgate.json'), typeof config === 'string' ? config : JSON.stringify(config));
+  if (config !== undefined) writeFileSync(join(dir, '.lazyflow.json'), typeof config === 'string' ? config : JSON.stringify(config));
   return dir;
 }
 async function stub(answer, run) {
@@ -347,7 +347,7 @@ test('client event mode: trimmed payload, headers, reply', () => stub(json({ ok:
   assert.deepEqual(await hook('event', raw, { WF_PORT }), { decision: 'block', reason: 'x' });
   const [{ url, headers, body }] = seen;
   assert.equal(url, '/api/hook');
-  assert.equal(headers['x-stepgate'], '1');
+  assert.equal(headers['x-lazyflow'], '1');
   assert.equal(headers['content-type'], 'application/json');
   assert.equal(headers.host, `${c.HOST}:${WF_PORT}`);
   assert.deepEqual(body, {

@@ -68,7 +68,7 @@ let n = 0;
 function project(hooks) {
   const dir = join(home, `dự án ${n += 1}`);
   mkdirSync(join(dir, '.agents'), { recursive: true });
-  writeFileSync(join(dir, '.stepgate.json'), '{"guard":[{"match":"deploy","step":"deploy"}]}');
+  writeFileSync(join(dir, '.lazyflow.json'), '{"guard":[{"match":"deploy","step":"deploy"}]}');
   const file = join(dir, '.agents/hooks.json');
   if (hooks) writeFileSync(file, JSON.stringify(hooks));
   const call = async (fn) => {
@@ -85,7 +85,7 @@ test('install keeps other hooks, runs twice without a change, uninstall takes on
   execFileSync('git', ['init', '-q'], { cwd: p.dir });
   const said = await p.in();
   assert.match(said, /do not commit them: add \.agents\/hooks\.json, \.agents\/skills\/wf\/SKILL\.md/);
-  assert.deepEqual([Object.keys(p.read()), p.read().lint], [['lint', 'stepgate'], other.lint]);
+  assert.deepEqual([Object.keys(p.read()), p.read().lint], [['lint', 'lazyflow'], other.lint]);
   assert.match(readFileSync(join(p.dir, '.agents/skills/wf/SKILL.md'), 'utf8'), /## 7\. In Antigravity/);
   assert.ok(!existsSync(join(p.dir, '.claude')));
   assert.match(await p.in(), /^already installed/);
@@ -94,10 +94,20 @@ test('install keeps other hooks, runs twice without a change, uninstall takes on
   assert.ok(!existsSync(join(p.dir, '.agents/skills')));
 });
 
+test('hooks under the old name are replaced, and removed by uninstall', async () => {
+  const lint = { Stop: [{ command: './lint.sh' }] };
+  const p = project({ stepgate: { Stop: [{ command: 'old' }] }, lint });
+  assert.match(await p.in(), /^- Stop: .*old/m);
+  assert.deepEqual(Object.keys(p.read()), ['lint', 'lazyflow']);
+  writeFileSync(p.file, JSON.stringify({ lint, stepgate: {} }));
+  await p.un();
+  assert.deepEqual(p.read(), { lint });
+});
+
 test('the installed guard refuses when the server, the payload or Node itself is gone', async () => {
   const p = project();
   await p.in();
-  const [{ command }] = p.read().stepgate.PreToolUse[1].hooks;
+  const [{ command }] = p.read().lazyflow.PreToolUse[1].hooks;
   const ask = (text, cmd = command) => JSON.parse(spawnSync('sh', ['-c', cmd], {
     cwd: join(p.dir, '.agents'), input: text, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', [ENV.port]: '1' },
   }).stdout);

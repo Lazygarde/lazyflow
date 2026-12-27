@@ -1,7 +1,8 @@
 // Shared contract: constants and pure helpers only. Also loaded by the browser, so no Node APIs.
 // docs/SPEC.md explains how each value is used.
 
-export const APP = 'stepgate';
+export const APP = 'lazyflow';
+export const OLD_APP = 'stepgate'; // the name before: projects set up then keep their guard, and install cleans up
 export const PROTOCOL = 1; // /health.v, storage file .v
 export const HOST = '127.0.0.1';
 export const DEFAULT_PORT = 4517;
@@ -14,7 +15,7 @@ export const ENV = Object.freeze({
 });
 /** Session of the agent that runs `wf`. Antigravity first: started from Claude Code, it inherits the other one. */
 export const sessionOf = (env) => env[ENV.conversation] || env[ENV.session] || null;
-export const HEADER = 'X-Stepgate'; // must be '1' on every POST
+export const HEADER = 'X-Lazyflow'; // must be '1' on every POST
 
 // Text limits, in graphemes. Keys are the `field` argument of checkText.
 export const LIMITS = Object.freeze({
@@ -106,7 +107,8 @@ export const PROJECT_COMMANDS = Object.freeze(['rule', 'memo']); // about a proj
 export const HOOK_COMMANDS = Object.freeze(['agent', 'touch', 'delivered']); // what handleHook may return
 export const AGENT_ACTIONS = Object.freeze(['start', 'doing', 'done', 'fail']); // wf agent, /api/cmd
 export const HOOK_AGENT_ACTIONS = Object.freeze(['start', 'link', 'doing', 'done', 'fail', 'lost']); // handleHook only
-export const SKILL_MARK = '<!-- stepgate -->'; // a line of skill/SKILL.md: this file is ours
+export const SKILL_MARKS = Object.freeze([APP, OLD_APP].map((name) => `<!-- ${name} -->`)); // a line of skill/SKILL.md: this file is ours
+export const GUARD_FILES = Object.freeze([APP, OLD_APP].map((name) => `.${name}.json`)); // the first one that exists counts
 export const HOOK_FILE = 'src/hook-client.mjs'; // a settings hook is ours when args[0] ends with '/' + this
 
 export const LABELS = Object.freeze({
@@ -233,14 +235,14 @@ export const ERRORS = Object.freeze({
   E_GUARD: e(2, 409, 'command blocked by /{pattern}/: first run wf start <gate step> as its own command (new session: wf take <run> before that)'),
   E_GUARD_STEP: e(2, 409, 'command blocked by /{pattern}/: opens only while a gate step whose title matches /{step}/ runs. At that step, first wf start it as its own command (new session: wf take <run> before that)'),
   E_GUARD_DOWN: e(2, 503, 'command blocked by /{pattern}/: the server does not answer, run wf status and try again'),
-  E_GUARD_CONFIG: e(2, 409, '.stepgate.json is broken: {what}. Fix the file and try again'),
+  E_GUARD_CONFIG: e(2, 409, '{file} is broken: {what}. Fix the file and try again'),
   E_SETTINGS: e(2, 409, '{file}: bad JSON, fix it by hand and run again'),
   E_SKILL: e(2, 409, '{file}: another skill is named wf, rename it first'),
   E_CONFIRM: e(2, 409, 'nothing written: check it, then add --yes'),
   // HTTP
   E_HOST: e(2, 403, 'unknown Host'),
   E_ORIGIN: e(2, 403, 'unknown Origin'),
-  E_HEADER: e(2, 403, 'needs Content-Type application/json and X-Stepgate: 1'),
+  E_HEADER: e(2, 403, 'needs Content-Type application/json and X-Lazyflow: 1'),
   E_OWNER: e(2, 403, 'only the owner can do this, on the page'),
   E_FILE_BIG: e(2, 413, '{file}: over {max} MB, hand in a smaller one'),
   E_BODY: e(2, 413, 'the body is too large'),

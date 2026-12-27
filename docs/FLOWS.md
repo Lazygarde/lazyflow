@@ -53,4 +53,4 @@ The page has a project menu and a `Flow` tab: every flow of every project, its s
 
 **Stats** (`flowStats`) come from the runs that started from the flow (`base` set) and were not cancelled; the run that made it had its own step ids. Per step of the current version: median time from `start` to `done` without the time a question waited for the owner, median time gates and questions waited, and in how many runs it was done again, refused or skipped. One step is called the slowest from `STATS_MIN` runs on.
 
-Limit: stepgate does not check that `accept` is true. The agent says so in the evidence, the owner sees both.
+Limit: lazyflow does not check that `accept` is true. The agent says so in the evidence, the owner sees both.

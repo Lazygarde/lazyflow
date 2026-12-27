@@ -1,4 +1,4 @@
-# stepgate
+# lazyflow
 
 An AI agent writes the workflow for its own job. Code makes it follow that workflow. You watch every step and every subagent live on one local page, and decide where a decision is needed.
 
@@ -12,7 +12,7 @@ wf install --project ~/code/shop
 wf ui
 ```
 
-- Run the first one in the stepgate folder; `~/.local/bin` must be in your `PATH`.
+- Run the first one in the lazyflow folder; `~/.local/bin` must be in your `PATH`.
 - `wf install` shows the change before it asks to write. It adds hooks to `.claude/settings.local.json` and the skill to `.claude/skills/wf/` of the project. It never touches `~/.claude`.
 - Antigravity: add `--agent antigravity`, see below. One project can have both.
 - Afterwards: open a new `claude` session in the project.
@@ -24,14 +24,14 @@ wf ui
 3. `wf status`: a quick look in the terminal. `wf stop`: stops the server; the next `wf` command starts it again, and so does the app: quit the app first.
 4. The page opens on the **Overview**: every run of every project in the columns Waiting for you, Running, Stuck / failed, Done today; approve right there. Away for more than 5 minutes: **Since your last visit** says what is done, failed or waiting. On the left: choose a project, tabs **Run**, **Flow** and **Rules**.
 
-Agents write in English. Data is in `~/.stepgate` (change with `WF_HOME`), port 4517 (change with `WF_PORT`).
+Agents write in English. Data is in `~/.lazyflow` (change with `WF_HOME`), port 4517 (change with `WF_PORT`).
 
 ## macOS app
 
-`npm run app` builds it into `~/Applications/stepgate.app` (needs the Xcode command line tools). Run it again after you move the stepgate folder or edit `mac/`.
+`npm run app` builds it into `~/Applications/lazyflow.app` (needs the Xcode command line tools). Run it again after you move the lazyflow folder or edit `mac/`.
 - The window is the page above. Menu bar and Dock show how many decisions wait for you.
 - Something to decide: you get a notification, a click opens the run. After 1 hour of waiting you get one more. Notifications must be allowed; refused by mistake: menu bar > **Turn on notifications…**.
-- macOS asks for access to the Desktop when stepgate is there: choose Allow. It asks again after every build.
+- macOS asks for access to the Desktop when lazyflow is there: choose Allow. It asks again after every build.
 - Close the window: the app stays in the menu bar. Quit the app: the server goes on.
 - The app is not signed by Apple, it is only for the computer that built it.
 
@@ -52,7 +52,7 @@ A step with "done when" closes only with a real file, shown on the page and next
 - `recorded by wf`: the agent ran the command with `wf run`; the tool kept output, exit code and commit.
 - At a gate the page shows **Code changed since the job began**: every file, click for the lines. The tool takes it, the agent cannot edit it.
 - `handed in by the agent`: pictures and logs it sent. Weaker; a file older than the step is marked.
-- Files are in `~/.stepgate/files`, up to 10 MB each, removed when their closed run leaves the newest 50. Tokens, passwords and API keys in logs become `[secret hidden]`; keys of unknown form and keys in pictures do not.
+- Files are in `~/.lazyflow/files`, up to 10 MB each, removed when their closed run leaves the newest 50. Tokens, passwords and API keys in logs become `[secret hidden]`; keys of unknown form and keys in pictures do not.
 - Do not allow `Bash(wf *)` in advance: `wf run` can run any command.
 
 ## Flow: better every time
@@ -66,7 +66,7 @@ Each kind of job (`bug`, `release`...) of a project has a flow. The agent starts
 
 ## Guard: block Bash commands
 
-Write `.stepgate.json` in the project root, then run `wf install` again:
+Write `.lazyflow.json` in the project root, then run `wf install` again:
 
 ```json
 {"guard": [{"match": "npm publish", "step": "publish"}, "deploy.*prod"]}
@@ -75,13 +75,13 @@ Write `.stepgate.json` in the project root, then run `wf install` again:
 - A command that matches `match` runs only while a gate step whose title matches `step` is running. A regex alone: any gate opens it, so with several gates write `step`.
 - Server down or file broken: the command is blocked, never let through.
 - Turn it off: delete `guard` from the file, run `wf install` again.
-- Moved the stepgate folder: run `wf install` again. Otherwise a project with a guard has every Bash command blocked.
+- Moved the lazyflow folder: run `wf install` again. Otherwise a project with a guard has every Bash command blocked.
 
 ## Antigravity
 
 `wf install --agent antigravity --project ~/code/shop`, then open a new conversation. All of it works as in Claude Code: runs, gates, guard, subagents, no stopping halfway.
 - The files are in `.agents/` of the project and hold paths of this computer: do not commit them. Other hooks there stay.
-- Changed `.stepgate.json` or moved stepgate: run the command again.
+- Changed `.lazyflow.json` or moved lazyflow: run the command again.
 
 ## Codex, pi, other agents
 
@@ -92,7 +92,7 @@ Write `.stepgate.json` in the project root, then run `wf install` again:
 
 ## Remove
 
-Quit the app. `wf uninstall --project ~/code/shop`, `wf stop`, then delete `~/Applications/stepgate.app`, `~/.local/bin/wf` and `~/.stepgate`.
+Quit the app. `wf uninstall --project ~/code/shop`, `wf stop`, then delete `~/Applications/lazyflow.app`, `~/.local/bin/wf` and `~/.lazyflow`.
 
 ## Limits
 

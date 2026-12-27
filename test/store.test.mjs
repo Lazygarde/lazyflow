@@ -91,5 +91,5 @@ test('home path: symlinks resolved, also for a folder that does not exist yet', 
   symlinkSync(join(home, 'runs'), link);
   assert.equal(realHome(join(link, 'x/y')), join(home, 'runs/x/y'));
   assert.equal(homeFromEnv({ WF_HOME: link }), join(home, 'runs'));
-  assert.match(homeFromEnv({}), /\/\.stepgate$/);
+  assert.match(homeFromEnv({}), /\/\.lazyflow$/);
 });

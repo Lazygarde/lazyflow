@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_PORT, ENV, HEADER, HOOK_DEADLINE_MS, HOST, WF_ONLY_RE, WfError } from './contract.mjs';
+import { DEFAULT_PORT, ENV, GUARD_FILES, HEADER, HOOK_DEADLINE_MS, HOST, WF_ONLY_RE, WfError } from './contract.mjs';
 
 const INPUT_KEYS = ['description', 'subagent_type', 'command', 'file_path', 'pattern', 'url', 'query', 'task_id'];
 const INPUT_MAX = 300;
@@ -28,16 +28,17 @@ function trimPayload(p) {
   };
 }
 
-/** The `guard` list of <dir>/.stepgate.json as [{source, re, step}]; step = which gate opens it, null = any; [] when there is none. Throws E_GUARD_CONFIG. */
+/** The `guard` list of the guard file in <dir> as [{source, re, step}]; step = which gate opens it, null = any; [] when there is none. Throws E_GUARD_CONFIG. */
 export function readGuard(dir) {
-  const bad = (what) => new WfError('E_GUARD_CONFIG', { what });
-  let text;
-  try {
-    text = readFileSync(join(dir, '.stepgate.json'), 'utf8');
-  } catch (err) {
-    if (err.code === 'ENOENT') return [];
-    throw bad(`cannot be read (${err.code})`);
+  let file;
+  let text = null;
+  const bad = (what) => new WfError('E_GUARD_CONFIG', { file, what });
+  for (file of GUARD_FILES) {
+    try { text = readFileSync(join(dir, file), 'utf8'); break; } catch (err) {
+      if (err.code !== 'ENOENT') throw bad(`cannot be read (${err.code})`);
+    }
   }
+  if (text === null) return [];
   let config;
   try { config = JSON.parse(text); } catch { throw bad('not JSON'); }
   if (config === null || typeof config !== 'object' || Array.isArray(config)) throw bad('needs {"guard": [...]}');

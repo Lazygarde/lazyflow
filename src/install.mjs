@@ -10,7 +10,7 @@ import { basename, delimiter, dirname, isAbsolute, join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { APP, HOOK_FILE, HOOK_TIMEOUT_S, SKILL_MARK, WfError } from './contract.mjs';
+import { APP, HOOK_FILE, HOOK_TIMEOUT_S, OLD_APP, SKILL_MARKS, WfError } from './contract.mjs';
 import { readGuard } from './hook-client.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -83,6 +83,8 @@ function parseSettings(text, file) {
   return value;
 }
 
+const othersHooks = ({ [APP]: _, [OLD_APP]: __, ...rest }) => rest;
+
 /** What differs between the agents. `wanted(old, {guard, project, env})` returns the new settings, `without(old)` those without us. */
 const AGENTS = {
   claude: {
@@ -95,9 +97,9 @@ const AGENTS = {
     parse: parseHooks, view: diffHooks, text: () => claudeSkill() + readFileSync(join(ROOT, 'skill/antigravity.md'), 'utf8'),
     wanted: (old, options) => {
       const mine = antigravityHooks(options);
-      return isDeepStrictEqual(old[APP], mine) ? old : { ...old, [APP]: mine };
+      return isDeepStrictEqual(old[APP], mine) && !(OLD_APP in old) ? old : { ...othersHooks(old), [APP]: mine };
     },
-    without: (old) => { if (!(APP in old)) return old; const { [APP]: _, ...rest } = old; return rest; },
+    without: (old) => (APP in old || OLD_APP in old ? othersHooks(old) : old),
   },
 };
 
@@ -130,7 +132,7 @@ function parseHooks(text, file) {
   return value;
 }
 function diffHooks(before, after) {
-  const lines = ({ [APP]: mine = {} }) => Object.entries(mine).map(([event, list]) => `${event}: ${JSON.stringify(list)}`);
+  const lines = (hooks) => [OLD_APP, APP].flatMap((name) => Object.entries(hooks[name] ?? {})).map(([event, list]) => `${event}: ${JSON.stringify(list)}`);
   const [a, b] = [lines(before), lines(after)];
   return [...a.filter((x) => !b.includes(x)).map((x) => `- ${x}`), ...b.filter((x) => !a.includes(x)).map((x) => `+ ${x}`)];
 }
@@ -142,7 +144,7 @@ function unignored(project, files) {
   });
 }
 
-const isOurSkill = (text) => text.split(/\r?\n/).some((line) => line.trim() === SKILL_MARK);
+const isOurSkill = (text) => text.split(/\r?\n/).some((line) => SKILL_MARKS.includes(line.trim()));
 
 /** Changed lines of our own skill file, "+" or "-" (longest common subsequence). */
 function diffLines(before, after) {
@@ -279,7 +281,7 @@ export async function install({ project, agent, yes = false, stdin = process.std
   }
   stdout.write(guards.length
     ? `guard: on, ${guards.length} regex\n`
-    : 'guard: off. To turn it on: write .stepgate.json {"guard": [{"match": "regex", "step": "step title"}]}, run wf install again\n');
+    : 'guard: off. To turn it on: write .lazyflow.json {"guard": [{"match": "regex", "step": "step title"}]}, run wf install again\n');
   const shared = agent === 'antigravity' ? unignored(project, [kind.settings, kind.skill]) : [];
   if (shared.length) stdout.write(`files of this computer only, do not commit them: add ${shared.join(', ')} to .git/info/exclude\n`);
   if (!onPath(env)) stdout.write(`no wf command yet, run: ln -s ${quote(join(ROOT, 'bin/wf.mjs'))} ~/.local/bin/wf\n`);

@@ -13,6 +13,6 @@
 | `Stop` | Stop, of a subagent SubagentStop. `fullyIdle` false = background work; any `terminationReason` but `NO_TOOL_CALL` is never pushed on |
 
 - Replies: `{decision: 'deny', reason}`, `{decision: 'continue', reason}`, `{injectSteps: [{systemMessage: {systemMessage}}]}` or `{}`. Unknown keys make it drop the whole reply.
-- Files: `.agents/hooks.json`, all of ours under the key `stepgate`, and `.agents/skills/wf/SKILL.md` = `skill/SKILL.md` + `skill/antigravity.md`. They hold paths of this computer: install says so when git does not ignore them.
+- Files: `.agents/hooks.json`, all of ours under the key `lazyflow` (install removes our old key `stepgate`), and `.agents/skills/wf/SKILL.md` = `skill/SKILL.md` + `skill/antigravity.md`. They hold paths of this computer: install says so when git does not ignore them.
 - Node is written with its full path, since an app has no shell `PATH`.
 - **Guard**: Antigravity lets a call through when a hook crashes, so the command ends with `|| echo <refusal>`. It refuses when the server, the payload or Node is gone. Left open: a hook killed by Antigravity's own timeout, and text typed into a terminal that is already open.

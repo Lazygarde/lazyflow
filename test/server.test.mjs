@@ -38,7 +38,7 @@ function http(port, path, { method = 'GET', headers = {}, body } = {}) {
     req.end(body);
   });
 }
-const JSON_HEADERS = { 'Content-Type': 'application/json', 'X-Stepgate': '1' };
+const JSON_HEADERS = { 'Content-Type': 'application/json', 'X-Lazyflow': '1' };
 const post = (port, path, body, headers = {}) => http(port, path, { method: 'POST', headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body) });
 const cmd = (port, name, args, extra = {}) => post(port, '/api/cmd', { id: randomUUID(), cmd: name, args, session: null, cwd: '/tmp', ...extra });
 const answer = (port, id, value, extra = {}) => post(port, `/api/decisions/${id}/answer`, { id: randomUUID(), option: null, note: null, ...value, ...extra }, { Origin: `http://127.0.0.1:${port}` });
@@ -131,7 +131,7 @@ test('answer without Origin is refused; the page can answer', async () => {
 test('bad requests', async () => {
   const { port } = await boot();
   const raw = (headers, body) => http(port, '/api/cmd', { method: 'POST', headers, body });
-  isError(await raw({ 'Content-Type': 'text/plain', 'X-Stepgate': '1' }, '{}'), 403, 'E_HEADER');
+  isError(await raw({ 'Content-Type': 'text/plain', 'X-Lazyflow': '1' }, '{}'), 403, 'E_HEADER');
   isError(await raw({ 'Content-Type': 'application/json' }, '{}'), 403, 'E_HEADER');
   isError(await raw(JSON_HEADERS, '{"a"'), 400, 'E_JSON');
   isError(await raw(JSON_HEADERS, '[]'), 400, 'E_TYPE');

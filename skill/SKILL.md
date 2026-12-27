@@ -2,7 +2,7 @@
 name: wf
 description: "Jobs of 3+ steps: plan, follow, let the owner decide"
 ---
-<!-- stepgate -->
+<!-- lazyflow -->
 # wf: write the workflow, follow it, the owner decides
 
 1-2 steps: just do it, no run. From 3 steps on, parallel work, or anything on prod: use wf.

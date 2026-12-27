@@ -14,7 +14,7 @@ export function realHome(path) {
     return parent === full ? full : join(realHome(parent), basename(full));
   }
 }
-export const homeFromEnv = (env) => realHome(env[ENV.home] || join(homedir(), '.stepgate'));
+export const homeFromEnv = (env) => realHome(env[ENV.home] || join(homedir(), '.lazyflow'));
 export const logPath = (home) => join(home, 'server.log');
 
 /** Creates the folders when missing. Returns the real path. */

@@ -74,7 +74,7 @@ async function world(gateCheckMs = 1e6) {
   const { port, close } = await startServer({ home: temp(), port: 0, gateCheckMs });
   cleanups.push(close);
   const url = `http://127.0.0.1:${port}`;
-  const post = async (path, body) => (await fetch(url + path, { method: 'POST', body: JSON.stringify({ id: randomUUID(), ...body }), headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1', Origin: url } })).json();
+  const post = async (path, body) => (await fetch(url + path, { method: 'POST', body: JSON.stringify({ id: randomUUID(), ...body }), headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1', Origin: url } })).json();
   const cmd = (name, args) => post('/api/cmd', { cmd: name, args, session: null, cwd });
   const run = (await cmd('new', { goal: 'Phát hành', kind: 'release', steps: [{ id: 'g', title: 'Đưa lên prod' }] })).data.run;
   return {

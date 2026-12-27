@@ -91,7 +91,7 @@ test('a gate carries its diff, and the diff is no evidence', async () => {
   const home = temp();
   const server = await startServer({ home, port: 0 });
   cleanups.push(() => server.close());
-  const post = async (path, body, headers = {}) => (await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1', ...headers }, body: JSON.stringify({ id: randomUUID(), ...body }) })).json();
+  const post = async (path, body, headers = {}) => (await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1', ...headers }, body: JSON.stringify({ id: randomUUID(), ...body }) })).json();
   const cmd = (name, args, cwd = dir) => post('/api/cmd', { cmd: name, args, session: null, cwd });
   const snap = async (run) => (await fetch(`${server.url}/api/runs/${run}`)).json();
   const steps = [{ id: 'a', title: 'Sửa' }, { id: 'g', title: 'Đưa lên prod', deps: ['a'], accept: 'Chạy được' }];

@@ -1,4 +1,4 @@
-# stepgate: contract
+# lazyflow: contract
 
 An AI agent writes its own workflow for a job. Code makes it follow that workflow. The owner watches live on a local page and makes the decisions.
 Top priority: every text is very short, complete, with exact keywords. Code, comments, docs: English. UI and agent-facing messages: Vietnamese with full diacritics.
@@ -104,7 +104,7 @@ Decision: `q` = `permitQuestion(kind, title, try + 1)`, `why` = the agent text, 
 
 ## 5. Storage (A)
 
-- `WF_HOME`, default `~/.stepgate` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `projects/<id>.json`, `files/<run>/<file>`, `server.lock`, `server.log`.
+- `WF_HOME`, default `~/.lazyflow` (dir 0700, files 0600): `runs/<id>.json`, `flows/<id>.json`, `projects/<id>.json`, `files/<run>/<file>`, `server.lock`, `server.log`.
 - Run file: `{ v: PROTOCOL, run, meta: { requests: [{id, body}], gateIds: [stepId], removedIds: [stepId], delivered: [decisionId], gateStates?, stale? } }`. `meta` never leaves the server. `delivered` = answers the agent has received.
 - Write: temp file in `runs/`, fsync, rename, then reply and SSE. A failed write changes nothing in memory (`E_INTERNAL`).
 - Request ids: an accepted write stores `{id, body}` (body = the HTTP reply, exit 3 replies too), last `REQUESTS_MAX` per run. The same id again returns the stored body. Looked up across all runs, so a resent `new` makes no second run. Rejected commands and exit 3 replies without a write are not stored.
@@ -116,7 +116,7 @@ Decision: `q` = `permitQuestion(kind, title, try + 1)`, `why` = the agent text, 
 This is a process gate, not a security boundary. Any local program can forge `Origin` and answer, or edit the files. It stops an agent that skips steps, not one that attacks.
 
 - Every request: `Host` is `127.0.0.1:<port>` or `localhost:<port>` (`E_HOST`). `Origin`, when present, equals `http://<Host>` (`E_ORIGIN`). No CORS headers.
-- POST: `Content-Type: application/json` and `X-Stepgate: 1` (`E_HEADER`); body at most `BODY_MAX` (`E_BODY`). `answer` also needs `Origin` present (`E_OWNER`). Unknown path: `E_ROUTE`.
+- POST: `Content-Type: application/json` and `X-Lazyflow: 1` (`E_HEADER`); body at most `BODY_MAX` (`E_BODY`). `answer` also needs `Origin` present (`E_OWNER`). Unknown path: `E_ROUTE`.
 - Error body: `{ok: false, error: {code, message, ...params, more?: [message]}}` = `WfError.toJSON()`, status = `ERRORS[code].http`. `new` and `plan` check all texts first and put the messages of the 2nd and later text errors in `more`.
 
 | Route | Reply |
@@ -190,7 +190,7 @@ Field names checked against the hooks reference (code.claude.com/docs/en/hooks) 
 **hook-client.** Reads the payload from stdin, builds the trimmed payload, posts to `/api/hook`, prints `JSON.stringify(reply)` when `reply` is not null. Own deadline `HOOK_DEADLINE_MS`. Never starts the server. Mode `event`: any error means no output, except SessionStart: the fixed rule lines plus one that names `wf status` (`offlineStart`), since the server is often down when a session starts. A `PreToolUse` without `agent_id` whose tool is not `Agent` ends at once, without HTTP.
 Trimmed payload (missing = null): `{session_id, cwd, hook_event_name, source, tool_name, tool_use_id, agent_id, agent_type, stop_hook_active, background_tasks, tool_input: {description, subagent_type, command, file_path, pattern, url, query, task_id}, tool_response: {status, agentId}}`; each `tool_input` text is cut to 300 characters.
 
-**Guard (mode `guard`, PreToolUse of Bash).** Reads `.stepgate.json` in `CLAUDE_PROJECT_DIR`, else payload `cwd`: `{"guard": ["regex" or {"match": "regex", "step": "regex"}, ...]}` (other keys: `E_GUARD_CONFIG`), compiled with flag `i`, tested on the full command.
+**Guard (mode `guard`, PreToolUse of Bash).** Reads `.lazyflow.json` (when missing: `.stepgate.json`, the name before; `GUARD_FILES`) in `CLAUDE_PROJECT_DIR`, else payload `cwd`: `{"guard": ["regex" or {"match": "regex", "step": "regex"}, ...]}` (other keys: `E_GUARD_CONFIG`), compiled with flag `i`, tested on the full command.
 - No file, no `guard` key, or no match: no output. Command matches `WF_ONLY_RE` (reporting commands, never `wf run`): no output. Broken JSON or regex: deny every command, `E_GUARD_CONFIG`.
 - Tested as written and with `\` + newline removed, as the shell reads it. Match: ask the server for each matching rule, with `pattern` and `step`; every one must be open. With `step`, only a running gate whose title matches opens it (`E_GUARD_STEP`): the title is what the owner approved. Any error or deadline: deny, `E_GUARD_DOWN`. `handleHook` returns null when an active run of this session has a step with `gate` true and status running (a gated step only runs after approval), else deny, `E_GUARD`.
 
@@ -219,7 +219,7 @@ Known limit: a foreground subagent's id is only known when it ends, so its `doin
 ## 9. Install, skill, guide (C)
 
 Below: Claude Code. `--agent antigravity`: `ANTIGRAVITY.md`. `install` prints the change as a diff, asks `Write? (y/N)` on a TTY or needs `--yes` (`E_CONFIRM`), then writes `<project>/.claude/settings.local.json` (temp + rename, 2 spaces) and copies `skill/SKILL.md` to `<project>/.claude/skills/wf/SKILL.md`. Broken JSON: `E_SETTINGS`, nothing written. Second run: `already installed`, no change. Project equal to the home folder: `E_USAGE`, because that is `~/.claude`.
-Merged entries, `<root>` = absolute stepgate folder. The guard entry (`onFailure`) is installed only when `<project>/.stepgate.json` has a non-empty `guard` list at install time; otherwise install prints one line saying how to turn it on (write the file, run `wf install` again). Each install adds or removes the guard entry to match the file; a broken file: `E_GUARD_CONFIG`, nothing written. Reason: a broken guard must not block Bash in a project that never asked for one.
+Merged entries, `<root>` = absolute lazyflow folder. The guard entry (`onFailure`) is installed only when `<project>/.lazyflow.json` has a non-empty `guard` list at install time; otherwise install prints one line saying how to turn it on (write the file, run `wf install` again). Each install adds or removes the guard entry to match the file; a broken file: `E_GUARD_CONFIG`, nothing written. Reason: a broken guard must not block Bash in a project that never asked for one.
 
 ```json
 {"hooks": {
@@ -230,7 +230,7 @@ Merged entries, `<root>` = absolute stepgate folder. The guard entry (`onFailure
 ```
 
 The `event` hook is also set for PostToolUse (`*`), PostToolUseFailure (`Agent`), SessionStart, UserPromptSubmit, SubagentStart, SubagentStop and Stop (no matcher). `onFailure: "block"` (Claude Code >= 2.1.295) makes the guard fail closed even when Node or the file is missing; then every Bash call in a project with the guard entry is blocked until reinstall or uninstall. `hook-client.mjs` runs `runHook` with its first argument when it is the main module.
-A hook is ours when `args[0]` ends with `/` + `HOOK_FILE`; install replaces ours, uninstall removes only ours and then empty containers. `SKILL.md` contains the line `SKILL_MARK`; a `wf` skill without it is not ours (`E_SKILL`; uninstall leaves it).
+A hook is ours when `args[0]` ends with `/` + `HOOK_FILE`; install replaces ours, uninstall removes only ours and then empty containers. `SKILL.md` contains one of the lines `SKILL_MARKS`; a `wf` skill without it is not ours (`E_SKILL`; uninstall leaves it).
 `wf` not on `PATH`: install prints `ln -s <root>/bin/wf.mjs ~/.local/bin/wf` and does not run it. `~/.claude` is never touched.
 Skill and guide must say: all wf texts in English; LIMITS in one line; JSON of `new` and `ask`; one step = one checkable result; spawn agents with description `[run/step.try] Short name` and a prompt whose first line is `Run wf brief <run/step.try>, report with --as "Short name"` (same name as the card); write JSON with the Write tool and pass `-f` (a heredoc can hit the guard); `wf wait` runs in the background (`run_in_background`), because a foreground Bash call ends after minutes; last step: `wf finish`; the owner answers only on the page; a prompt with `wf brief` makes a worker, which never calls `wf new` or `wf take`.
 

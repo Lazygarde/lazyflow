@@ -11,7 +11,7 @@ function describe({ Role: role = '', Prompt: prompt = '' }) {
   return ref ? `[${ref}] ${a ?? b ?? c ?? role}` : role;
 }
 
-/** One hook payload -> the payload Claude Code would send, or null when stepgate has nothing to do. */
+/** One hook payload -> the payload Claude Code would send, or null when lazyflow has nothing to do. */
 export function fromAntigravity(p) {
   const session = p.rootConversationId || p.conversationId;
   const inside = p.conversationId !== session; // a subagent has its own conversation under the one of the main agent

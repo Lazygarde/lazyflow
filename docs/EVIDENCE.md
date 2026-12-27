@@ -20,7 +20,7 @@ run.files[]  id step try source(run|file|diff) name type size sha tail[] old cmd
 
 ## Server
 
-- POST `/api/files?meta=<JSON>`, body = the bytes, `Content-Type: application/octet-stream` and `X-Stepgate: 1`. `{ok, data: {run, file}}`. At most `FILE_MAX` (`E_FILE_BIG`), `FILES_MAX` per try of a step (`E_FILES`, checked before `wf run` starts); a full step still takes a file of a kind it lacks, so it can always close.
+- POST `/api/files?meta=<JSON>`, body = the bytes, `Content-Type: application/octet-stream` and `X-Lazyflow: 1`. `{ok, data: {run, file}}`. At most `FILE_MAX` (`E_FILE_BIG`), `FILES_MAX` per try of a step (`E_FILES`, checked before `wf run` starts); a full step still takes a file of a kind it lacks, so it can always close.
 - GET `/api/files/:run/:id`. Looked up in the run, never by name. The page that shows files also has the button that approves, so only PNG, JPEG, GIF and WebP, known by their first bytes, are sent as images. All else is `text/plain`, with `nosniff` and CSP `default-src 'none'; sandbox`. Unknown or cleaned up: `E_NO_FILE`.
 - Stored in `files/<run>/<id>`, written before the run. Only the newest `CLOSED_RUNS_MAX` closed runs keep their files; older ones get `gone: true`. Swept at start, `finish` and `cancel`. Active runs are never touched.
 

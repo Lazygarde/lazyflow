@@ -112,7 +112,7 @@ async function world(home = temp()) {
   const server = await startServer({ home, port: 0 });
   cleanups.push(() => server.close());
   const cwd = temp();
-  const post = async (path, body, headers = {}) => (await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1', ...headers }, body: JSON.stringify(body) })).json();
+  const post = async (path, body, headers = {}) => (await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1', ...headers }, body: JSON.stringify(body) })).json();
   const w = {
     ...server, home, cwd, post,
     get: async (path) => (await fetch(server.url + path)).json(),
@@ -160,7 +160,7 @@ test('server: a secret is refused, state survives a restart, a broken file is ke
   writeFileSync(file, '{broken');
   const last = await startServer({ home: w.home, port: 0 });
   cleanups.push(() => last.close());
-  const reply = await (await fetch(`${last.url}/api/cmd`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Stepgate': '1' }, body: JSON.stringify({ id: randomUUID(), cmd: 'memo', args: { action: 'add', run, title: 'x', text: 'y' }, session: null, cwd: w.cwd }) })).json();
+  const reply = await (await fetch(`${last.url}/api/cmd`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lazyflow': '1' }, body: JSON.stringify({ id: randomUUID(), cmd: 'memo', args: { action: 'add', run, title: 'x', text: 'y' }, session: null, cwd: w.cwd }) })).json();
   assert.equal(reply.ok, false);
   assert.equal(readFileSync(file, 'utf8'), '{broken');
 });

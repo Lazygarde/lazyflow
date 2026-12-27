@@ -73,7 +73,7 @@ async function world() {
     },
     answer: async (id, value) => {
       const reply = await http(port, 'POST', `/api/decisions/${id}/answer`, { id: randomUUID(), option: null, note: null, ...value },
-        { 'Content-Type': 'application/json', 'X-Stepgate': '1', Origin: `http://127.0.0.1:${port}` });
+        { 'Content-Type': 'application/json', 'X-Lazyflow': '1', Origin: `http://127.0.0.1:${port}` });
       assert.equal(reply.status, 200, reply.text);
     },
     async kill(signal = 'SIGKILL') {
