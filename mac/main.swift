@@ -6,14 +6,16 @@ import WebKit
 
 struct RunItem: Decodable { let id: String; let goal: String; let open: Int; let project: String }
 struct RunList: Decodable { let runs: [RunItem] }
-struct Decision: Decodable { let id: String; let q: String; let status: String }
+struct Decision: Decodable { let id: String; let q: String; let status: String; let askedAt: String }
 struct Snapshot: Decodable { let decisions: [Decision] }
 struct Health: Decodable { let app: String }
-struct Waiting { let id: String; let run: String; let goal: String; let project: String; let question: String }
+struct Waiting { let id: String; let run: String; let goal: String; let project: String; let question: String; let asked: Date }
 
 let info = Bundle.main.infoDictionary ?? [:]
 let environment = ProcessInfo.processInfo.environment
 let port = Int(environment["WF_PORT"] ?? "") ?? 4517
+/// A question open for this long is told once more. WF_REMIND_S: for tests.
+let remindAfter = TimeInterval(environment["WF_REMIND_S"] ?? "") ?? 3600
 let base = URL(string: "http://127.0.0.1:\(port)/")!
 
 /// Asks the CLI for the status: it starts the server when none runs. Returns what went wrong, or nil.
@@ -50,6 +52,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private var waiting: [Waiting] = []
   private var told = Set<String>() // decision ids that had their notification
+  private var reminded = Set<String>() // and their reminder
   private var pageUp = false
   private var muted = false // macOS does not show our notifications
   private var wanted = base // what to open once the server answers
@@ -80,6 +83,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       await checkMuted()
     }
     Task { await follow() }
+    Task { while true { try? await Task.sleep(for: .seconds(min(30, remindAfter / 2))); await tell() } } // a quiet hour sends no event
   }
 
   // ---- server
@@ -115,25 +119,48 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       guard let snapshot = try? await fetch("api/runs/\(run.id)", as: Snapshot.self) else { return } // keep the last known state
       let project = URL(fileURLWithPath: run.project).lastPathComponent
       now += snapshot.decisions.filter { $0.status == "open" }
-        .map { Waiting(id: $0.id, run: run.id, goal: run.goal, project: project, question: $0.q) }
+        .map { Waiting(id: $0.id, run: run.id, goal: run.goal, project: project, question: $0.q, asked: time($0.askedAt)) }
     }
     let center = UNUserNotificationCenter.current()
     let gone = waiting.map(\.id).filter { id in !now.contains { $0.id == id } }
-    center.removeDeliveredNotifications(withIdentifiers: gone)
+    center.removeDeliveredNotifications(withIdentifiers: gone + gone.map(lateId))
     waiting = now
     showCount()
-    for one in now where told.insert(one.id).inserted {
+    await tell()
+  }
+
+  private func time(_ iso: String) -> Date { (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? Date() }
+  private func lateId(_ id: String) -> String { "\(id)-late" }
+
+  /// One notification for each new question, one more when it has waited too long. An old question that is new to this app gets only the second.
+  private func tell() async {
+    let center = UNUserNotificationCenter.current()
+    for one in waiting {
+      let late = Date().timeIntervalSince(one.asked) >= remindAfter
+      guard late ? !reminded.contains(one.id) : !told.contains(one.id) else { continue }
+      told.insert(one.id)
+      if late { reminded.insert(one.id) }
       let content = UNMutableNotificationContent()
-      content.title = "\(one.project): cần bạn chốt"
+      content.title = late ? "\(one.project): vẫn chờ bạn, đã \(waited(one.asked))" : "\(one.project): cần bạn chốt"
       content.subtitle = one.goal
       content.body = one.question
       content.sound = .default
       content.userInfo = ["run": one.run]
-      do { try await center.add(UNNotificationRequest(identifier: one.id, content: content, trigger: nil)) } catch {
+      do {
+        try await center.add(UNNotificationRequest(identifier: late ? lateId(one.id) : one.id, content: content, trigger: nil))
+        NSLog("notifications: sent %@", late ? lateId(one.id) : one.id)
+        if late { center.removeDeliveredNotifications(withIdentifiers: [one.id]) }
+      } catch {
         told.remove(one.id)
+        reminded.remove(one.id)
         NSLog("notifications: %@", "\(error)")
       }
     }
+  }
+
+  private func waited(_ from: Date) -> String {
+    let minutes = Int(Date().timeIntervalSince(from) / 60)
+    return minutes < 60 ? "\(minutes) phút" : minutes % 60 == 0 ? "\(minutes / 60) giờ" : "\(minutes / 60) giờ \(minutes % 60) phút"
   }
 
   /// The owner may change this in System Settings at any time.

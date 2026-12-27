@@ -23,7 +23,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - `proof` của bước: loại bằng chứng phải có (`log`, `image`), đi theo flow như `accept`.
 - Chủ mở lại bước đã xong (`reopenStep`), cả khi run đã đóng hoặc bước sau đang chạy. Lý do giữ trong sự kiện `reopen` tới khi bước xong lại. Agent biết ở lượt kế, không bị đánh thức.
 - Thống kê flow (`flowStats`) chỉ tính run có `base`: run tạo ra flow dùng id bước khác.
-- App macOS chỉ là vỏ của trang, thêm số chờ và thông báo. Phải nằm ở `~/Applications`: từ `/tmp` macOS không cho thông báo. Trang bị che thì WebKit không vẽ, chụp màn hình sẽ thấy trống.
+- App macOS chỉ là vỏ của trang, thêm số chờ, thông báo, và báo lại một lần khi chờ quá 1 giờ (`WF_REMIND_S` để thử). Phải nằm ở `~/Applications`: từ `/tmp` macOS không cho thông báo. Trang bị che thì WebKit không vẽ, chụp màn hình sẽ thấy trống.
 - Guard: luật `{match, step}` chỉ mở khi bước cổng có tên khớp `step` đang chạy; luật chỉ có regex thì cổng nào cũng mở. Holysheet đang bật.
 - `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
 

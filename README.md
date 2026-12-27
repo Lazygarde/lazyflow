@@ -31,7 +31,7 @@ Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đ�
 
 `npm run app` dựng và cài vào `~/Applications/stepgate.app` (cần Xcode command line tools). Chạy lại sau khi dời thư mục stepgate hoặc sửa `mac/`.
 - Cửa sổ là trang web ở trên. Menu bar và Dock hiện số việc chờ bạn.
-- Có việc cần chốt: máy báo, bấm vào là mở đúng run. Cần cho phép thông báo; lỡ từ chối thì menu bar > **Bật thông báo…**.
+- Có việc cần chốt: máy báo, bấm vào là mở đúng run. Chờ quá 1 giờ thì báo lại một lần. Cần cho phép thông báo; lỡ từ chối thì menu bar > **Bật thông báo…**.
 - macOS hỏi quyền đọc Desktop khi stepgate nằm ở đó: chọn Allow. Mỗi lần dựng lại app sẽ hỏi lại.
 - Đóng cửa sổ: app vẫn ở menu bar. Thoát app: server vẫn chạy.
 - App chưa có chữ ký Apple, chỉ dùng trên máy đã dựng nó.
