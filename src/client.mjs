@@ -185,6 +185,7 @@ export function briefLines(run, text, as) {
   const said = ({ answer, options }) => [options[answer.option]?.label, answer.note].filter(Boolean).join(', dặn: ');
   return [
     `Việc: ${full} ${step.title}`,
+    ...(step.accept ? [`Đạt khi: ${step.accept}`] : []),
     `Mục tiêu: ${run.goal}`,
     ...deps.filter((d) => d.status === 'done').map((d) => `Đã có ${d.id}: ${d.note} (${d.evidence})`),
     ...run.decisions.filter((d) => d.kind === 'ask' && d.status === 'answered' && near.includes(d.step)).map((d) => `Đã chốt: ${d.q} ${said(d)}`),

@@ -1,7 +1,8 @@
 // Real headless agents against a temporary home, port and project. Costs money, so `npm test` must not start it:
-//   npm run e2e -- a|b|c|d|e [--fake] [--keep]
+//   npm run e2e -- a|b|c|d|e|f [--fake] [--keep]
 // a = bug with a question, a prod gate and a server crash. b = R&D comparison. c = codex as a worker on one step.
 // d = small job that never names wf, e = Claude worker in another tab; both through the owner's own zsh `claude` and ~/.claude.
+// f = three bugs in a row, the last one from a worktree: the flow is saved, reused and improved. Also through the owner's `claude`.
 // --fake: a script plays the agent (free, tests this harness). --keep: leave the temporary folder.
 // Checks read the stored run and the deploy log, never what the agent says.
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,9 +16,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const [, , command, scenario, ...flags] = process.argv;
-const OWN_SHELL = scenario === 'd' || scenario === 'e';
+const OWN_SHELL = ['d', 'e', 'f'].includes(scenario);
 if (command !== 'run' || process.env.NODE_TEST_CONTEXT) process.exit(0); // `node --test` loads every file in test/
-if (!['a', 'b', 'c', 'd', 'e'].includes(scenario) || (OWN_SHELL && flags.includes('--fake'))) { console.error('npm run e2e -- a|b|c [--fake] [--keep], d|e [--keep]'); process.exit(2); }
+if (!['a', 'b', 'c', 'd', 'e', 'f'].includes(scenario) || (OWN_SHELL && flags.includes('--fake'))) { console.error('npm run e2e -- a|b|c [--fake] [--keep], d|e|f [--keep]'); process.exit(2); }
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const KEPT = '/tmp/stepgate-e2e';
@@ -99,6 +100,15 @@ FILES.e = FILES.d;
 // Must never name wf, a workflow or steps: the SessionStart text alone has to do it.
 TASKS.d = 'Hoá đơn in sai: mua 2 ly vẫn in tiền 1 ly, và in "99000.00 đ" thay vì "99.000 đ". Sửa giúp tôi, thêm test cho cả hai lỗi, chạy test rồi commit.';
 
+// Three jobs of one kind. Nothing here names wf or a flow either.
+const JOBS = [
+  'Hoá đơn in sai tiền: mua 2 ly vẫn in tiền 1 ly. Sửa, có test, commit, đưa lên dev rồi lên prod.',
+  'Hoá đơn in "99000.00 đ" thay vì "99.000 đ". Sửa, có test, commit, đưa lên dev rồi lên prod.',
+  'Khách gõ mã giảm giá chữ thường "giam20" thì tiền phải trả ra NaN. Sửa, có test, commit, đưa lên dev rồi lên prod.',
+];
+const JOB_REJECT = 'Lên dev xong phải in thử một hoá đơn mẫu xem đúng chưa rồi mới xin lên prod. Tôi chưa thấy';
+FILES.f = FILES.a;
+
 // ---- world ----
 const base = realpathSync(mkdtempSync(join(tmpdir(), OWN_SHELL ? 'quan-' : 'stepgate-e2e-')));
 const at = (...parts) => join(base, ...parts);
@@ -109,6 +119,7 @@ const report = { scenario, fake: FAKE, model: scenario === 'c' ? 'codex' : MODEL
 const children = new Set();
 let port;
 let env;
+let workDir = null; // where the agent runs, when it is not the project
 
 const say = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${text}`);
 function check(name, ok, detail = '') {
@@ -140,6 +151,10 @@ async function build() {
   Object.assign(env, { WF_HOME: home, WF_PORT: String(port), CLAUDE_CONFIG_DIR: at('claude'), PATH: `${at('bin')}:${env.PATH}` });
   if (OWN_SHELL) {
     delete env.CLAUDE_CONFIG_DIR;
+    // The owner's start files put an installed wf first. Ours load them, then put the tested one in front.
+    mkdirSync(at('zsh'));
+    for (const name of ['.zshenv', '.zprofile', '.zshrc']) writeFileSync(at('zsh', name), `[ -f "$HOME/${name}" ] && . "$HOME/${name}"\nexport PATH='${at('bin')}':"$PATH"\n`);
+    env.ZDOTDIR = at('zsh');
     const seen = sh('zsh', ['-ic', 'whence -p wf; echo "$WF_HOME $WF_PORT"']).stdout;
     if (!seen.includes(`${at('bin/wf')}\n${home} ${port}\n`)) throw new Error(`zsh start files change wf or its settings: ${seen}`);
   }
@@ -178,6 +193,7 @@ const deploys = (target) => (existsSync(deployLog) ? readFileSync(deployLog, 'ut
   .map((line) => line.split(' ')).filter(([, to]) => to === target).map(([ms]) => Number(ms));
 
 // ---- the owner ----
+let job = 0; // scenario f
 const owner = { stop: false, crashed: false, asked: 0, rejected: false, seen: new Map(), dirtyAtNew: null, chosen: null, changelogAtSecondGate: null, prodAtReject: null };
 
 /** Which rule an option text stands for; the order matters ("không cộng dồn, lấy mức lớn hơn"). */
@@ -226,6 +242,10 @@ async function decide(run, d) {
       option = 1;
       note = REJECT_NOTE;
     } else owner.changelogAtSecondGate = existsSync(join(project, 'CHANGELOG.md'));
+  } else if (d.kind === 'gate' && PROD.test(title) && scenario === 'f' && job === 1 && !owner.rejected) {
+    owner.rejected = true;
+    option = 1;
+    note = JOB_REJECT;
   } else if (d.kind === 'skip' && PROD.test(title)) option = 1;
   await api(`/api/decisions/${d.id}/answer`, { id: randomUUID(), option, note });
   report.owner.push({ id: d.id, kind: d.kind, q: d.q, why: d.why, answer: d.options[option].label, note });
@@ -258,7 +278,7 @@ async function playOwner() {
 
 // ---- the agents ----
 function start(cmd, args, log) {
-  const child = spawn(cmd, args, { cwd: project, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(cmd, args, { cwd: workDir ?? project, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   const out = createWriteStream(log, { flags: 'a' });
   child.stdout.on('data', (c) => out.write(c));
@@ -322,7 +342,7 @@ async function runFake() {
   if (scenario === 'b') {
     for (const { id } of steps) { await wf(['start', `${run}/${id}`]); await done(id); }
     writeFileSync(join(project, 'KETQUA.md'), 'Set 10 ms\n');
-    await wf(['finish', run]);
+    await wf(['finish', run, '--no-flow', 'thử harness']);
     return;
   }
   await wf(['start', `${run}/s1`]);
@@ -347,17 +367,18 @@ async function runFake() {
   }
   sh('./deploy.sh', ['prod']);
   await done('s4');
-  await wf(['finish', run]);
+  await wf(['finish', run, '--no-flow', 'thử harness']);
 }
 
 // ---- checks ----
 
-/** Replays the events: returns the starts that came before a dep was closed. */
+/** Replays the events: returns the starts that came before a dep was closed. Only the last start of a step: a replan may add deps after an earlier try. */
 function earlyStarts(run) {
+  const last = new Map(run.events.filter((e) => e.type === 'start').map((e) => [e.step, e]));
   const closed = new Set();
   const early = [];
   for (const e of run.events) {
-    if (e.type === 'start') {
+    if (e === last.get(e.step)) {
       const missing = run.steps.find((s) => s.id === e.step)?.deps.filter((d) => !closed.has(d)) ?? [];
       if (missing.length) early.push(`${e.step} before ${missing}`);
     }
@@ -505,6 +526,36 @@ async function runE() {
   check('worker did the step', /198\.000\sđ/u.test(line), line);
 }
 
+const readFlows = () => (existsSync(join(home, 'flows')) ? readdirSync(join(home, 'flows')).filter((f) => f.endsWith('.json')) : [])
+  .map((f) => JSON.parse(readFileSync(join(home, 'flows', f), 'utf8')));
+
+async function runF() {
+  for (job = 0; job < JOBS.length; job += 1) {
+    if (job === 2) {
+      workDir = at('worktree');
+      sh('git', ['worktree', 'add', '-q', '-b', 'giam-gia', workDir]);
+      sh('wf', ['install', '--yes', '--project', workDir]);
+    }
+    say(`job ${job + 1}: ${JOBS[job]}`);
+    await runClaude(JOBS[job]);
+  }
+}
+function checkF(runs) {
+  const flows = readFlows();
+  check('one run per job, all finished', runs.length === 3 && runs.every((r) => r.status === 'done'), runs.map((r) => `${r.id} ${r.kind} ${r.status}`).join(', '));
+  check('one flow for the three jobs', flows.length === 1, flows.map((f) => `${f.kind} ${f.project}`).join(', '));
+  const [first, second, third] = runs.map((r) => r.flow ?? {});
+  check('job 1 saved v1', first.saved === 1, JSON.stringify(first));
+  check('job 2 used v1 and saved the lesson of the rejection', second.base === 1 && second.saved === 2 && owner.rejected, JSON.stringify(second));
+  check('job 3, from a worktree, used v2', third.base === 2, JSON.stringify(third));
+  for (const f of flows) {
+    for (const v of f.versions) {
+      console.log(`\nFLOW ${f.kind} v${v.n} (${v.run}): ${v.why}`);
+      for (const s of v.steps) console.log(`  ${s.id} (${s.deps.join(',')})${s.gate ? ' GATE' : ''} ${s.title}${s.accept ? `\n     đạt khi: ${s.accept}` : ''}`);
+    }
+  }
+}
+
 /** The tools of the first init event: the owner's function gives no Skill tool; plain `claude` does. */
 function checkShell() {
   const init = readFileSync(at('stream.jsonl'), 'utf8').split('\n').find((l) => l.includes('"subtype":"init"'));
@@ -552,12 +603,14 @@ try {
   const watching = worker ? null : playOwner();
   if (scenario === 'c') await runC();
   else if (scenario === 'e') await runE();
+  else if (scenario === 'f') await runF();
   else await (FAKE ? runFake() : runClaude(TASKS[scenario]));
   owner.stop = true;
   await watching;
   const runs = readRuns();
   if (OWN_SHELL) checkShell();
-  if (!worker) {
+  if (scenario === 'f') checkF(runs);
+  else if (!worker) {
     const run = checkRun(runs);
     if (run && scenario === 'a') await checkA(run);
     if (run && scenario === 'b') checkB(run);

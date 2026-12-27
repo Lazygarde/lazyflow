@@ -17,6 +17,7 @@ function checkNew({ goal, kind, steps }) {
     assert.match(s.id, c.STEP_ID_RE);
     c.checkText('title', s.title, s.id);
     for (const dep of s.deps ?? []) assert.ok(seen.has(dep));
+    if (s.accept) c.checkText('accept', s.accept, s.id);
     if (c.GATE_RE.test(s.title)) assert.equal(s.gate, true);
     seen.add(s.id);
   }
@@ -42,7 +43,7 @@ test('guide and skill say what SPEC section 9 asks for', () => {
   assert.ok(guide.endsWith('\n') && !guide.endsWith('\n\n'));
   for (const text of [guide, skill]) {
     assert.ok(text.split('\n').some((l) => l.endsWith(LIMITS_LINE)), 'limits line');
-    for (const word of ['wf new', 'wf start', 'wf done', 'wf fail', 'wf plan', 'wf ask', 'wf wait', 'wf finish', 'wf brief', 'run_in_background', '-f <file>', 'heredoc', 'gate', 'deps', 'network_access=true', '--as']) {
+    for (const word of ['wf new', 'wf start', 'wf done', 'wf fail', 'wf plan', 'wf ask', 'wf wait', 'wf finish', 'wf flow save', '--keep', '--no-flow', 'accept', 'wf brief', 'run_in_background', '-f <file>', 'heredoc', 'gate', 'deps', 'network_access=true', '--as']) {
       assert.ok(text.includes(word), word);
     }
     assert.match(text, /wf brief.*worker.*không `?wf new`?, không `?wf take/);
@@ -60,11 +61,11 @@ test('SKILL.md: frontmatter, mark, size', () => {
   const description = JSON.parse(/^description: (.*)$/m.exec(front)[1]);
   assert.ok(c.graphemes(description).length <= 60, description);
   assert.ok(body.split('\n').includes(c.SKILL_MARK));
-  assert.ok(lineCount(skill) <= 90);
+  assert.ok(lineCount(skill) <= 100);
 });
 
 test('README.md: size and example guard', () => {
-  assert.ok(lineCount(readme) <= 70);
+  assert.ok(lineCount(readme) <= 80);
   for (const [, block] of readme.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(block).guard.forEach((re) => new RegExp(re, 'i'));
   for (const word of ['wf install', 'wf uninstall', 'wf ui', '.stepgate.json', 'codex', 'pi', 'không phải lớp bảo mật', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
 });

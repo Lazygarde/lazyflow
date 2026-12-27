@@ -11,6 +11,7 @@ const RULES = [
 ];
 const RULE_MINE = 'Run chưa đóng, làm tiếp: wf status <run>.';
 const RULE_OTHER = 'Run cùng thư mục, của phiên khác: wf status <run>. Không phải worker và đúng việc này thì wf take <run>.';
+const ruleFlows = (flows) => `Dự án đã có flow: ${flows.join(', ')}. Việc cùng loại: wf flow <loại>, chỉnh theo việc này rồi wf new.`;
 const RULE_SYNC = 'Đối chiếu trước khi làm: điều mới khiến bước xong hoặc đang làm hết đúng thì wf retry bước sớm nhất bị ảnh hưởng; phải làm khác đi thì wf plan; không thì làm tiếp.';
 const RULE_DOWN = 'Làm tiếp việc cũ: xem run bằng wf status.';
 
@@ -80,7 +81,7 @@ function answerLine(d) {
   return `${text} (${d.q})`;
 }
 
-export function handleHook({ mode, payload, pattern, active, mem, now }) {
+export function handleHook({ mode, payload, pattern, active, flows = [], mem, now }) {
   const p = payload ?? {};
   const runs = active.map((a) => a.run);
   const mine = p.session_id ? runs.filter((r) => r.session === p.session_id) : [];
@@ -170,6 +171,7 @@ export function handleHook({ mode, payload, pattern, active, mem, now }) {
       const own = mine.length > 0;
       const shown = own ? mine : runs.filter((r) => p.cwd && r.cwd === p.cwd);
       const lines = [...RULES];
+      if (flows.length) lines.push(ruleFlows(flows));
       if (shown.length) lines.push(own ? RULE_MINE : RULE_OTHER, ...shown.map(statusLine));
       for (const { run, delivered } of active) {
         if (!mine.includes(run)) continue;
@@ -236,10 +238,12 @@ export function handleHook({ mode, payload, pattern, active, mem, now }) {
       const free = mine.filter((run) => openCount(run) === 0);
       const running = refsOf(free, isRunning);
       const ready = refsOf(free, (s, d) => d.ready);
-      if (!running.length && !ready.length) return out();
+      const over = free.filter((run) => progressOf(run).done === run.steps.length).map((run) => `wf finish ${run.id}`);
+      if (!running.length && !ready.length && !over.length) return out();
       const left = [
         running.length ? `đang làm ${running.join(', ')}` : '',
         ready.length ? `làm được ${ready.join(', ')}` : '',
+        over.length ? `hết bước nhưng chưa đóng, chạy ${over.join(', ')}` : '',
       ].filter(Boolean).join('; ');
       return out({ decision: 'block', reason: `Chưa xong: ${left}. Xong rồi thì wf done; chưa thì làm tiếp, hoặc wf fail, wf ask, wf cancel.` });
     }

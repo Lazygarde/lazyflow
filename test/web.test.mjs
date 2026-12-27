@@ -134,9 +134,32 @@ test('a connector that skips a layer goes through a gap, not behind a step', () 
   assert.ok(cols[1].every((b) => y < b.y || y > b.y + b.h), `y ${y}`);
 });
 
+test('flow: the line under the goal and what changed between versions', () => {
+  const text = (flow) => w.flowText({ kind: 'release', flow });
+  assert.equal(text(null), null);
+  assert.equal(text({ base: null, saved: null, why: 'một lần' }), null);
+  assert.deepEqual(text({ base: 3, saved: null, why: null }), { name: 'Flow release v3', change: null });
+  assert.deepEqual(text({ base: null, saved: 1, why: 'Bản đầu' }), { name: 'Flow release v1', change: 'v1: Bản đầu' });
+  assert.deepEqual(text({ base: 3, saved: 4, why: 'Thêm kiểm' }), { name: 'Flow release v3 → v4', change: 'v4: Thêm kiểm' });
+  const s = (id, title, over) => ({ id, title, deps: [], gate: false, accept: null, ...over });
+  assert.deepEqual(w.flowChanges(null, { steps: [s('a', 'A')] }), []);
+  assert.deepEqual(w.flowChanges({ steps: [s('a', 'A'), s('b', 'B', { gate: true })] }, { steps: [s('a', 'A2', { accept: 'xanh' }), s('c', 'C')] }),
+    ['Thêm: C', 'Bỏ: B', 'Đổi: A → A2', 'Đạt khi (A2): xanh']);
+});
+
 test('page keeps the CSP and textContent rules', () => {
   const html = read('../web/index.html');
   assert.doesNotMatch(html, /\sstyle=|<style|\son\w+=|<script(?![^>]*\ssrc=)/i);
   assert.doesNotMatch(read('../web/app.js'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|cssText/);
   assert.doesNotMatch(read('../web/style.css'), /@import|url\(|text-overflow|line-clamp/);
+});
+
+test('staleText: only for a waiting gate whose last request went stale', () => {
+  const s = { id: 'g', try: 1, gate: true, status: 'pending', waiting: false };
+  const ev = (type, text = null) => ({ type, step: 'g', try: 1, text });
+  const run = { events: [ev('gate'), ev('stale', 'Code đã đổi: a.txt')] };
+  assert.equal(w.staleText(run, s), 'Code đã đổi: a.txt');
+  assert.equal(w.staleText(run, { ...s, waiting: true }), null);
+  assert.equal(w.staleText({ events: [...run.events, ev('gate')] }, s), null);
+  assert.equal(w.staleText(run, { ...s, status: 'running' }), null);
 });

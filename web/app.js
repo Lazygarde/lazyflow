@@ -81,7 +81,7 @@ export function answerText(d) {
 
 export const EVENT_LABELS = Object.freeze({
   start: 'Bắt đầu', note: 'Ghi chú', done: LABELS.step.done, fail: LABELS.step.failed, skip: LABELS.step.skipped,
-  retry: 'Làm lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', answer: 'Bạn chốt',
+  retry: 'Làm lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', stale: 'Duyệt hết hiệu lực', answer: 'Bạn chốt',
 });
 
 /** Events of a step by try, newest try first, oldest event first: [{try, items: [{at, type, label, text, evidence}]}]. */
@@ -132,8 +132,44 @@ export const pageTitle = (runs, run) => {
   return open ? `(${open}) Cần bạn chốt` : run ? `${run.goal} · ${APP}` : APP;
 };
 
+/** Why the last request for approval of a waiting gate no longer counts, or null. */
+export const staleText = (run, step) => {
+  if (!step.gate || step.status !== 'pending' || step.waiting) return null;
+  const last = run.events.findLast((ev) => ev.step === step.id && ev.try === step.try);
+  return last?.type === 'stale' ? last.text : null;
+};
+
 export const cancelText = (run) => (run.status === 'cancelled'
   ? run.events.findLast((ev) => ev.type === 'cancel')?.text ?? null : null);
+
+/** The flow line under the goal: {name, change}, or null when the job follows and leaves no flow. */
+export function flowText(run) {
+  const { base, saved, why } = run.flow ?? {};
+  if (!base && !saved) return null;
+  const moved = saved && base && saved !== base;
+  return { name: `Flow ${run.kind} v${moved ? `${base} → v${saved}` : saved ?? base}`, change: saved ? `v${saved}: ${why}` : null };
+}
+
+/** Steps added, dropped and changed between two versions of a flow, in words. */
+export function flowChanges(old, next) {
+  if (!old) return [];
+  const before = new Map(old.steps.map((s) => [s.id, s]));
+  const after = new Set(next.steps.map((s) => s.id));
+  return [
+    ...next.steps.filter((s) => !before.has(s.id)).map((s) => `Thêm: ${s.title}`),
+    ...old.steps.filter((s) => !after.has(s.id)).map((s) => `Bỏ: ${s.title}`),
+    ...next.steps.flatMap((s) => {
+      const was = before.get(s.id);
+      if (!was) return [];
+      return [
+        was.title !== s.title && `Đổi: ${was.title} → ${s.title}`,
+        was.accept !== s.accept && `Đạt khi (${s.title}): ${s.accept ?? 'đã bỏ'}`,
+        was.gate !== s.gate && `${s.gate ? 'Thêm cổng' : 'Bỏ cổng'}: ${s.title}`,
+        String(was.deps) !== String(s.deps) && `Đổi thứ tự: ${s.title}`,
+      ].filter(Boolean);
+    }),
+  ];
+}
 
 /**
  * SVG path from the right side of box `from` to the left side of box `to`. `cols` = boxes {id,x,y,w,h} per layer.
@@ -214,6 +250,7 @@ function start() {
   const app = $('app');
   const state = {
     runs: null, run: null, got: 0, sel: new URLSearchParams(location.search).get('run'),
+    flow: null, flowOpen: false, flowError: null, flowBusy: false, // the stored flow of the run and its panel
     step: null, hover: null, menu: false, lost: false, error: null, before: 0, after: 0, // columns hidden on each side
   };
   const drafts = new Map(); // decision id -> {text, sending, sent, error, request}
@@ -269,7 +306,8 @@ function start() {
     const slow = setTimeout(() => { state.lost = true; render(); }, 1500);
     source.onopen = () => { clearTimeout(slow); state.lost = false; refresh(true); };
     source.onmessage = (ev) => {
-      const { run, seq } = JSON.parse(ev.data);
+      const { run, seq, flow } = JSON.parse(ev.data);
+      if (flow) { if (state.flowOpen && state.run?.flow?.id === flow) loadFlow(); return; }
       const known = Math.max(state.runs?.find((r) => r.id === run)?.seq ?? 0, state.run?.id === run ? state.run.seq : 0);
       if (seq > known) refresh();
     };
@@ -283,10 +321,38 @@ function start() {
 
   function select(id, push = true) {
     if (push && id !== state.sel) window.history.pushState(null, '', `?run=${id}`);
-    Object.assign(state, { sel: id, menu: false, step: null, hover: null, error: null });
+    Object.assign(state, { sel: id, menu: false, flow: null, flowOpen: false, step: null, hover: null, error: null });
     if (state.run?.id !== id) state.run = null;
     render();
     refresh();
+  }
+
+  async function loadFlow() {
+    const { id } = state.run.flow;
+    try {
+      const flow = await get(`/api/flows/${id}`);
+      if (state.run?.flow?.id === id) Object.assign(state, { flow, flowError: null });
+    } catch (err) { state.flowError = isServerError(err) ? err.message : 'Chưa tải được flow'; }
+    render();
+  }
+
+  async function revertFlow(to, ev) {
+    if (ev.detail > 1 || state.flowBusy) return;
+    const { id } = state.flow;
+    Object.assign(state, { flowBusy: true, flowError: null });
+    render();
+    try {
+      const res = await fetch(`/api/flows/${id}/revert`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', [HEADER]: '1' },
+        body: JSON.stringify({ id: crypto.randomUUID(), to }), signal: AbortSignal.timeout(10000),
+      });
+      const reply = await res.json();
+      if (!reply.ok) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
+      if (state.flow?.id === id) state.flow = reply.data.flow;
+    } catch (err) { state.flowError = isServerError(err) ? err.message : 'Chưa gửi được, bấm lại để gửi'; }
+    state.flowBusy = false;
+    render();
+    focusOn('flow-head');
   }
 
   async function answer(d, option, ev) {
@@ -328,6 +394,7 @@ function start() {
 
   function openStep(id) {
     state.step = state.step === id ? null : id;
+    state.flowOpen = false;
     render();
     if (state.step) { focusOn('detail'); showStep(id); } else focusOn(`step:${id}`);
   }
@@ -336,6 +403,11 @@ function start() {
     state.step = null;
     render();
     focusOn(`step:${id}`);
+  }
+  function toggleFlow() {
+    Object.assign(state, { flowOpen: !state.flowOpen, step: null, flow: null, flowError: null });
+    render();
+    if (state.flowOpen) { focusOn('flow-head'); loadFlow(); } else focusOn('flow');
   }
   function showStep(id) {
     const graph = app.querySelector('.graph');
@@ -415,6 +487,7 @@ function start() {
       live && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt)))),
     h('button', { class: 'plain title', 'data-f': `step:${s.id}`, 'aria-expanded': String(state.step === s.id), on: { click: () => openStep(s.id) } }, s.title),
     quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `im ${quiet} phút`),
+    staleText(run, s) && h('p', { key: 'stale', class: 'quiet' }, `Duyệt hết hiệu lực. ${staleText(run, s)}`),
     live && s.note && h('p', { key: 'note', class: 'text' }, s.note),
     s.status === 'failed' && s.reason && h('p', { key: 'reason', class: 'text reason' }, s.reason),
     cards.length > 0 && h('ul', { key: 'agents', class: 'agents', 'aria-label': `${cards.length} agent` }, cards.map((a) => h('li', { key: a.id },
@@ -441,6 +514,7 @@ function start() {
         s.startedAt && (s.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((s.endedAt ? ms(s.endedAt) : at) - ms(s.startedAt))))
         : h('p', { key: 'state', class: 'text' }, 'Bước đã bỏ khỏi kế hoạch'),
       s && h('dl', { key: 'facts' },
+        s.accept && fact('Đạt khi', s.accept),
         s.note && fact(s.status === 'done' ? 'Kết quả' : 'Ghi chú', s.note),
         s.evidence && fact('Bằng chứng', evidence(s.evidence)),
         s.reason && fact('Lý do', s.reason),
@@ -460,6 +534,25 @@ function start() {
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
       ])));
+  }
+
+  function flowPanel(at) {
+    const { flow, run } = state;
+    const newest = flow ? [...flow.versions].reverse() : [];
+    return h('aside', { key: `flow:${run.flow.id}`, class: 'detail', 'aria-label': 'Flow' },
+      h('div', { class: 'bar' },
+        h('h2', { tabindex: '-1', 'data-f': 'flow-head' }, flow ? `Flow ${flow.kind} v${newest[0].n}` : 'Flow'),
+        h('button', { class: 'second', 'data-f': 'flow-close', on: { click: toggleFlow } }, 'Đóng')),
+      state.flowError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.flowError),
+      !flow && !state.flowError && h('p', { key: 'load', class: 'text' }, 'Đang tải'),
+      flow && h('ol', { key: 'steps', class: 'flow-steps' }, newest[0].steps.map((s) => h('li', { key: s.id },
+        h('span', { class: 'head' }, h('b', null, s.title), s.gate && h('span', { class: 'tag gate' }, 'Cổng duyệt')),
+        s.accept && h('span', { class: 'accept' }, `Đạt khi: ${s.accept}`)))),
+      flow && h('section', { key: 'versions' }, h('h3', null, 'Các bản'), h('ul', { class: 'rows' }, newest.map((v, i) => h('li', { key: v.n },
+        h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Đang dùng'), h('time', { datetime: v.at }, clock(v.at, at))),
+        h('span', null, v.why),
+        flowChanges(newest[i + 1], v).map((text) => h('span', { class: 'change' }, text)),
+        i > 0 && h('button', { class: 'second', disabled: state.flowBusy, 'data-f': `revert:${v.n}`, on: { click: (ev) => revertFlow(v.n, ev) } }, `Quay lại v${v.n}`))))));
   }
 
   /** Class of each step near the hovered, focused or selected one. */
@@ -485,15 +578,20 @@ function start() {
     if (order !== shown) { if (shown.startsWith(`${run.id}|`) && asked.length) calmUntil = Date.now() + 700; shown = order; }
     const near = neighbours();
     const why = cancelText(run);
+    const flow = flowText(run);
+    const panel = state.step ? detail(at) : flow && state.flowOpen && flowPanel(at);
     return [
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
         h('h2', { id: 'decide' }, 'Cần bạn chốt', ids.size > 1 && h('span', { class: 'badge' }, ids.size)),
         h('div', { class: 'decisions' }, asked.map((d) => decisionCard(d, at)))),
       h('section', { key: 'goal', class: 'run' },
         h('h1', { tabindex: '-1', 'data-f': 'goal' }, run.goal),
-        h('p', { class: 'meta' }, h('span', { class: 'tag' }, run.kind), h('b', null, `${run.progress.done}/${run.progress.total}`), h('span', { 'data-run': run.status }, LABELS.run[run.status])),
+        h('p', { class: 'meta' }, flow
+          ? h('button', { class: 'plain tag flow', 'data-f': 'flow', 'aria-expanded': String(state.flowOpen), on: { click: toggleFlow } }, flow.name)
+          : h('span', { class: 'tag' }, run.kind), h('b', null, `${run.progress.done}/${run.progress.total}`), h('span', { 'data-run': run.status }, LABELS.run[run.status])),
+        flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
         why && h('p', { key: 'why', class: 'text reason' }, why)),
-      h('div', { key: 'work', class: state.step ? 'work split' : 'work' },
+      h('div', { key: 'work', class: panel ? 'work split' : 'work' },
         state.before > 0 && h('button', { key: 'before', class: 'plain before', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} chặng trước`),
         h('div', { key: 'graph', class: 'graph', on: { scroll: countHidden } }, h('div', { class: 'canvas' },
           h('svg', { raw: true, class: 'edges', 'aria-hidden': 'true' }),
@@ -501,7 +599,7 @@ function start() {
             key: i, class: columnClass(col), 'aria-label': `Chặng ${i + 1}`,
           }, h('ul', null, col.map((s) => stepCard(s, at, near)))))))),
         state.after > 0 && h('button', { key: 'after', class: 'plain after', 'data-f': 'after', on: { click: showLast } }, `${state.after} chặng sau →`),
-        state.step && detail(at)),
+        panel),
     ];
   }
 
@@ -603,7 +701,7 @@ function start() {
   app.addEventListener('focusin', (ev) => hover(stepAt(ev.target)));
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || ev.isComposing) return;
-    if (state.menu) { state.menu = false; render(); focusOn('menu'); } else if (state.step) closeStep();
+    if (state.menu) { state.menu = false; render(); focusOn('menu'); } else if (state.step) closeStep(); else if (state.flowOpen) toggleFlow();
   });
   document.addEventListener('click', (ev) => {
     if (state.menu && !ev.composedPath().some((el) => el.classList?.contains('top'))) { state.menu = false; render(); }

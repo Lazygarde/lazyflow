@@ -32,6 +32,13 @@ Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên
 - Từ chối thì ghi lý do vào **Dặn thêm**: agent phải sửa rồi xin lại.
 - Không có hạn giờ, không tự duyệt.
 
+## Flow: làm lần sau tốt hơn lần trước
+
+Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent lấy flow ra, chỉnh theo việc mới; xong việc thì giữ nguyên hoặc cải thiện thành bản mới.
+- Trang hiện `Flow release v3 → v4` và lý do. Bấm vào để xem từng bản, **Quay lại v3** nếu không ưng.
+- Cổng duyệt trong flow: agent không tự bỏ được.
+- `wf flow`: xem ở terminal. Các worktree của một repo dùng chung flow.
+
 ## Guard: chặn lệnh Bash
 
 Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:

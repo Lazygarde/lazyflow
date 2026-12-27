@@ -160,7 +160,7 @@ test('the whole story: exact lines and exit codes', async () => {
   await w.ok(['start', `${r}/s4.1`], [`${r}/s4.1 bắt đầu: Đưa lên prod`]);
   await w.bad(['finish', r], [`E_UNFINISHED ${r}: còn s4, làm xong hoặc wf cancel`]);
   await w.ok(['done', `${r}/s4.1`, '--note', 'x', '--evidence', 'y'], [`${r}/s4.1 xong`, `hết bước: wf finish ${r}`]);
-  await w.ok(['finish', r], [`${r} xong`]);
+  await w.ok(['finish', r, '--no-flow', 'chỉ thử'], [`${r} xong`]);
   await w.bad(['start', `${r}/s4.1`], [`E_RUN_CLOSED ${r}: đã đóng, tạo run mới bằng wf new`]);
   await w.ok(['status'], ['chưa có run nào']);
   await w.ok(['stop'], ['đã tắt server']);
@@ -380,4 +380,32 @@ test('a network sandbox gives E_SANDBOX and starts nothing', { skip: process.pla
   assert.equal(exit, 4, err);
   assert.match(err, /^E_SANDBOX /);
   assert.ok(!existsSync(w.home));
+});
+
+test('flow: list, show, save and the verdict of finish', async () => {
+  const w = await world();
+  const steps = [{ id: 'a', title: 'Dựng bản mới', accept: 'Mở được app' }, { id: 'g', title: 'Đưa lên cửa hàng', deps: ['a'], gate: true }];
+  await w.ok(['flow'], ['chưa có flow nào']);
+  const r = await w.create({ goal: 'Ra bản mới', kind: 'release', steps });
+  for (const id of ['a']) { await w.wf(['start', `${r}/${id}`]); await w.wf(['done', `${r}/${id}.1`, '--note', 'x', '--evidence', 'y']); }
+  await w.wf(['start', `${r}/g`]);
+  await w.answer(`${r}-d1`, { option: 0 });
+  await w.wf(['start', `${r}/g`]);
+  await w.wf(['done', `${r}/g.1`, '--note', 'x', '--evidence', 'y']);
+  await w.bad(['finish', r], [
+    `E_FLOW_END ${r}: chốt flow release rồi mới đóng`, 'Lần này không có gì khác.',
+    `Lưu cho lần sau: wf flow save ${r} -f <file>, JSON {why, steps}`, `Việc không lặp lại: wf finish ${r} --no-flow "lý do"`,
+    'steps viết cho mọi việc cùng loại: giữ id, bỏ tên lỗi, phiên bản, commit của việc này.',
+  ]);
+  await w.ok(['flow', 'save', r], ['đã lưu flow release v1: Bản đầu', `đóng run: wf finish ${r}`], { input: { steps } });
+  await w.ok(['finish', r], [`${r} xong`]);
+  await w.ok(['flow'], ['release v1, 2 bước: Bản đầu']);
+  const json = JSON.stringify({ goal: '', kind: 'release', flow: 1, steps });
+  await w.ok(['flow', 'Release'], ['release v1: Bản đầu', json]);
+  await w.bad(['flow', 'x'], ['E_NO_FLOW x: chưa có flow, xem wf flow']);
+  await w.bad(['flow', 'x', 'y'], ['E_USAGE wf flow x: sai cách gọi, xem wf --help']);
+  await w.bad(['finish', r, '--keep', '--no-flow=x'], ['E_USAGE wf finish: --keep hoặc --no-flow: sai cách gọi, xem wf --help']);
+  await w.bad(['new'], ['E_FLOW release: đã có flow v1. Chỉnh JSON dưới cho việc này, giữ id bước, rồi wf new lại', 'release v1: Bản đầu', json], { input: { goal: 'Ra bản mới', kind: 'release', steps } });
+  const next = await w.wf(['new'], { input: { ...JSON.parse(json), goal: 'Ra bản nữa' } });
+  assert.match(next.out, /^theo flow release v1$/m);
 });

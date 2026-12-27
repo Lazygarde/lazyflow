@@ -34,8 +34,8 @@ const decision = (n, over = {}) => ({
 });
 const answered = (n, option, note = null) => decision(n, { status: 'answered', answer: { option, note }, answeredAt: ago(100) });
 
-const call = (payload, runs = [makeRun()], { mem = { held: {} }, delivered = [], mode = 'event', pattern = null, now = NOW } = {}) => handleHook({
-  mode, pattern, mem, now, payload: { session_id: S, cwd: '/w/shop', ...payload }, active: runs.map((run) => ({ run, delivered })),
+const call = (payload, runs = [makeRun()], { flows, mem = { held: {} }, delivered = [], mode = 'event', pattern = null, now = NOW } = {}) => handleHook({
+  mode, pattern, mem, now, flows, payload: { session_id: S, cwd: '/w/shop', ...payload }, active: runs.map((run) => ({ run, delivered })),
 });
 const launch = (description, over = {}) => ({
   hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu-9', tool_input: { description, subagent_type: 'Explore' }, ...over,
@@ -71,6 +71,20 @@ function replay(run, payloads) {
   }
   return { run, mem };
 }
+
+test('Stop: a run with only closed steps still has to be finished', () => {
+  const stop = { hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [] };
+  const over = [makeRun({ steps: [step('s1', { status: 'done' }), step('s2', { status: 'skipped' })] })];
+  assert.match(call(stop, over).reply.reason, /hết bước nhưng chưa đóng, chạy wf finish r7k2/);
+  assert.equal(call({ ...stop, stop_hook_active: true }, over).reply, null);
+  assert.equal(call(stop, [makeRun({ steps: [step('s1', { status: 'done' })], session: 'other' })]).reply, null);
+});
+
+test('SessionStart names the flows of the project', () => {
+  const text = (flows) => call({ hook_event_name: 'SessionStart' }, [], { flows }).reply.hookSpecificOutput.additionalContext;
+  assert.match(text(['bug v2', 'release v3']), /flow: bug v2, release v3\./);
+  assert.doesNotMatch(text([]), /đã có flow/);
+});
 
 test('PreToolUse Agent opens a card', () => {
   const out = call(launch('[r7k2/s1] Sửa gộp giỏ'));

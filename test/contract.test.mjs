@@ -118,7 +118,7 @@ const time = (value, where, nullable = false) => (nullable && value === null) ||
 
 for (const [file, snap] of runs) {
   test(`${file} is a valid snapshot`, () => {
-    keys(snap, 'id goal kind cwd session rev seq status steps decisions agents events createdAt updatedAt now progress open', file);
+    keys(snap, 'id goal kind cwd session rev seq status flow steps decisions agents events createdAt updatedAt now progress open', file);
     assert.match(snap.id, c.RUN_ID_RE);
     c.checkText('goal', snap.goal); c.checkText('kind', snap.kind);
     assert.ok(c.RUN_STATUS.includes(snap.status));
@@ -128,11 +128,11 @@ for (const [file, snap] of runs) {
     assert.equal(byId.size, snap.steps.length);
 
     for (const s of snap.steps) {
-      keys(s, 'id title deps gate status try actor note evidence reason startedAt endedAt updatedAt layer ready waiting signalAt', s.id);
+      keys(s, 'id title deps gate accept status try actor note evidence reason startedAt endedAt updatedAt layer ready waiting signalAt', s.id);
       assert.match(s.id, c.STEP_ID_RE);
       assert.ok(c.STEP_STATUS.includes(s.status));
       c.checkText('title', s.title, s.id);
-      text('note', s.note, s.id); text('evidence', s.evidence, s.id); text('reason', s.reason, s.id); text('agentName', s.actor, s.id);
+      text('note', s.note, s.id); text('evidence', s.evidence, s.id); text('reason', s.reason, s.id); text('accept', s.accept, s.id); text('agentName', s.actor, s.id);
       time(s.updatedAt, s.id); time(s.startedAt, s.id, true); time(s.endedAt, s.id, true);
       for (const ev of snap.events) if (ev.step === s.id) assert.ok(ev.at <= s.updatedAt, `${s.id}.updatedAt is older than its events`);
       if (c.GATE_RE.test(s.title)) assert.equal(s.gate, true, s.id);
@@ -213,8 +213,9 @@ test('runs.json lists the same runs, newest first', () => {
   assert.deepEqual(list.runs, want);
 });
 
-test('SPEC.md stays within 250 lines and names every error code', () => {
+test('SPEC.md stays within 250 lines; it or FLOWS.md names every error code', () => {
   const spec = readFileSync(at('../docs/SPEC.md'), 'utf8');
+  const flows = readFileSync(at('../docs/FLOWS.md'), 'utf8');
   assert.ok(spec.trimEnd().split('\n').length <= 250);
-  for (const code of Object.keys(c.ERRORS)) assert.ok(spec.includes(code), `${code} is not in SPEC.md`);
+  for (const code of Object.keys(c.ERRORS)) assert.ok((spec + flows).includes(code), `${code} is not in the docs`);
 });

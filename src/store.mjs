@@ -1,10 +1,10 @@
-// Run files, request ids and the single write queue. SPEC section 5.
+// Run and flow files, request ids and the single write queue. SPEC section 5.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { open, rename } from 'node:fs/promises';
 import { randomInt } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { ENV, PROTOCOL, REQUESTS_MAX, RUN_ID_RE, toListItem, toSnapshot } from './contract.mjs';
+import { ENV, PROTOCOL, REQUESTS_MAX, RUN_ID_RE, checkText, toListItem, toSnapshot } from './contract.mjs';
 
 /** Absolute path without symlinks, also when the folder does not exist yet. */
 export function realHome(path) {
@@ -19,7 +19,7 @@ export const logPath = (home) => join(home, 'server.log');
 
 /** Creates the folders when missing. Returns the real path. */
 export function makeHome(path) {
-  mkdirSync(join(path, 'runs'), { recursive: true, mode: 0o700 });
+  for (const dir of ['runs', 'flows']) mkdirSync(join(path, dir), { recursive: true, mode: 0o700 });
   return realpathSync(path);
 }
 
@@ -39,6 +39,9 @@ function readEntry(file, id) {
   const entry = JSON.parse(readFileSync(file, 'utf8'));
   if (entry.v !== PROTOCOL) throw new Error(`v ${entry.v}, need ${PROTOCOL}`);
   if (entry.run.id !== id) throw new Error('id is not the file name');
+  // Runs from before flows existed.
+  entry.run.flow ??= null;
+  for (const s of entry.run.steps) s.accept ??= null;
   toSnapshot(entry.run, entry.run.updatedAt);
   toListItem(entry.run);
   const { requests, gateIds, removedIds, delivered } = entry.meta;
@@ -46,13 +49,32 @@ function readEntry(file, id) {
   return entry;
 }
 
-/** onWrite(run) is called after every stored write. */
-export function openStore({ home, log, onWrite }) {
+const FLOW_FILE_RE = /^([0-9a-f]{12})\.json$/;
+function readFlow(file, id) {
+  const flow = JSON.parse(readFileSync(file, 'utf8'));
+  if (flow.v !== PROTOCOL) throw new Error(`v ${flow.v}, need ${PROTOCOL}`);
+  if (flow.id !== id) throw new Error('id is not the file name');
+  if (typeof flow.project !== 'string' || !flow.versions.length) throw new Error('broken flow');
+  checkText('kind', flow.kind);
+  for (const { n, steps } of flow.versions) if (!Number.isInteger(n) || !steps.every((s) => Array.isArray(s.deps))) throw new Error('broken version');
+  return flow;
+}
+
+/** onWrite(run) and onFlow(flow) are called after every stored write. */
+export function openStore({ home, log, onWrite, onFlow = () => {} }) {
   const dir = join(home, 'runs');
   const fileOf = (id) => join(dir, `${id}.json`);
   const entries = new Map();
   const requests = new Map(); // request id -> HTTP reply body
+  const flowDir = join(home, 'flows');
+  const flows = new Map();
   let tail = Promise.resolve();
+
+  for (const name of readdirSync(flowDir)) {
+    const [, id] = FLOW_FILE_RE.exec(name) ?? [];
+    if (!id) continue;
+    try { flows.set(id, readFlow(join(flowDir, name), id)); } catch (err) { log(`skipped flow ${name}: ${err.message}`); }
+  }
 
   for (const name of readdirSync(dir)) {
     const id = name.slice(0, -'.json'.length);
@@ -69,6 +91,17 @@ export function openStore({ home, log, onWrite }) {
   return {
     get: (id) => entries.get(id),
     all: () => [...entries.values()],
+    flow: (id) => flows.get(id),
+    /** Flows of one project, or all; by kind. */
+    flows: (project = null) => [...flows.values()].filter((f) => project === null || f.project === project).sort((a, b) => a.kind.localeCompare(b.kind, 'vi')),
+    /** Only inside a job. Never overwrites a file that could not be read. */
+    async commitFlow(flow) {
+      const file = join(flowDir, `${flow.id}.json`);
+      if (!flows.has(flow.id) && existsSync(file)) throw new Error(`unreadable flow file ${file}`);
+      await writeAtomic(file, JSON.stringify(flow));
+      flows.set(flow.id, flow);
+      onFlow(flow);
+    },
     /** Reply body of an earlier write with this request id. */
     replyOf: (id) => requests.get(id),
     /** Jobs run one after the other; a failed job does not stop the next one. */

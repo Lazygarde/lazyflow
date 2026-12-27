@@ -19,12 +19,14 @@ Quên cú pháp: `wf --help`. Mất dấu: `wf status`.
 - `gate: true` khi đụng prod, dữ liệu thật hoặc người khác: deploy, migrate, xoá, gửi mail, publish.
 
 ## 2. Tạo run
+Dự án có flow cùng loại việc: `wf flow <loại>` in sẵn JSON. Chỉnh cho việc này, giữ `id` bước và `"flow": số bản`. Loại mới: `"flow": "new"`.
+`accept` = bước đạt khi nào, kiểm được bằng mắt hoặc lệnh. Chỉ ghi khi tên bước chưa nói đủ.
 Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không heredoc: guard có thể chặn.
 ```json
 {"goal": "Sửa lỗi giỏ hàng mất món khi đăng nhập", "kind": "bug", "steps": [
   {"id": "s1", "title": "Tìm chỗ làm mất món"},
   {"id": "s2", "title": "Sửa hàm gộp giỏ", "deps": ["s1"]},
-  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"]},
+  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"], "accept": "Test đỏ trước khi sửa, xanh sau khi sửa"},
   {"id": "s4", "title": "Chạy toàn bộ test", "deps": ["s2", "s3"]},
   {"id": "s5", "title": "Deploy prod", "deps": ["s4"], "gate": true}]}
 ```
@@ -38,7 +40,13 @@ Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không here
 4. Hỏng: `wf fail <ref> --reason "..."`, rồi `wf retry` với cách khác, `wf skip` hoặc `wf ask`.
 5. Bước cổng: `wf start r7k2/s5 --note "a1b2c3: test 42/42, dev chạy tốt"`. Chủ duyệt theo dòng này: ghi bản nào, đã kiểm gì.
    Được duyệt: chạy lại `wf start` thành lệnh riêng, rồi mới deploy. Guard chặn lệnh gộp `wf start ... && deploy`.
-6. Hết bước: `wf finish r7k2`.
+6. Hết bước: `wf finish r7k2`. Lệnh liệt kê điều khác với flow, rồi chọn một:
+   - `--keep`: không có bài học mới. Mặc định.
+   - `wf flow save r7k2 -f <file>` với `{"why": "...", "steps": [...]}`, rồi `wf finish r7k2`: lần đầu của loại việc, hoặc có bài học đúng cho mọi lần sau.
+   - `--no-flow "lý do"`: việc không lặp lại.
+
+**Flow viết cho việc sau, không kể việc này.** `Tìm nguyên nhân`, không phải `Tìm chỗ làm mất món`.
+Lời chủ dặn, bước phải làm lại: tìm nguyên tắc phía sau. Thường là một dòng `accept` của bước đã có, ít khi là bước mới. Flow ngắn mới được làm theo.
 
 Phiên mới (hoặc sau /clear) làm tiếp run cũ: `wf take r7k2`. Prompt có `wf brief`: bạn là worker, chỉ làm brief đó, không `wf new`, không `wf take`.
 
@@ -59,6 +67,7 @@ Chỉ hỏi khi có lựa chọn thật mà chủ phải chịu kết quả. T�
 ```
 `wf ask <ref> -f <file>`, rồi `wf wait <decision>` bằng Bash `run_in_background`; trong lúc chờ làm bước khác.
 Lệnh thoát mã 3 (cổng, skip, retry): cũng `wf wait` chạy nền, được duyệt thì chạy lại đúng lệnh đó.
+Duyệt chỉ có giá trị cho đúng code lúc xin. Xin khi mọi kiểm tra đã xong và không ai còn sửa file; code đổi thì phải xin lại.
 Bị từ chối: đọc lời dặn, sửa, rồi xin lại với `--note` hoặc `--reason` nói đã đổi gì.
 Không bao giờ trả lời thay chủ, không tự bấm trang web, không gọi API trả lời.
 
@@ -80,4 +89,4 @@ Từ khoá đứng đầu. Không câu đệm. Số và tên thay cho tính từ
 - Bằng chứng `docs/db.md` > `docs/db.md:3; npm run bench: Postgres 12 ms`
 - `Có nên cải thiện phần đăng nhập không?` > `Khoá tài khoản sau 5 lần sai mật khẩu?`
 
-Giới hạn ký tự: goal 80, kind 12, title 32, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60. Một dòng. Dài quá thì viết lại, không cắt.
+Giới hạn ký tự: goal 80, kind 12, title 32, accept 80, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60. Một dòng. Dài quá thì viết lại, không cắt.

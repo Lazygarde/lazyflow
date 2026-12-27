@@ -4,7 +4,7 @@ import { COUNTS, LIMITS, MAX_FREE_TRIES } from './contract.mjs';
 const L = LIMITS;
 
 /** Shared by the guide and skill/SKILL.md (test/guide.test.mjs compares them). */
-export const LIMITS_LINE = `Giới hạn ký tự: goal ${L.goal}, kind ${L.kind}, title ${L.title}, note ${L.note}, reason ${L.reason}, `
+export const LIMITS_LINE = `Giới hạn ký tự: goal ${L.goal}, kind ${L.kind}, title ${L.title}, accept ${L.accept}, note ${L.note}, reason ${L.reason}, `
   + `evidence ${L.evidence}, q ${L.question}, why ${L.why}, label ${L.optionLabel}, effect ${L.optionEffect}, `
   + `tên agent ${L.agentName}, doing ${L.doing}. Một dòng. Dài quá thì viết lại, không cắt.`;
 
@@ -14,7 +14,7 @@ const NEW = {
   steps: [
     { id: 's1', title: 'Tìm chỗ làm mất món' },
     { id: 's2', title: 'Sửa hàm gộp giỏ', deps: ['s1'] },
-    { id: 's3', title: 'Viết test gộp giỏ', deps: ['s1'] },
+    { id: 's3', title: 'Viết test gộp giỏ', deps: ['s1'], accept: 'Test đỏ trước khi sửa, xanh sau khi sửa' },
     { id: 's4', title: 'Chạy toàn bộ test', deps: ['s2', 's3'] },
     { id: 's5', title: 'Deploy prod', deps: ['s4'], gate: true },
   ],
@@ -40,12 +40,20 @@ ${JSON.stringify(NEW)}
 3. wf note <run/step.try> "đang làm gì, tới đâu" khi có tiến triển.
 4. wf done <run/step.try> --note "kết quả" --evidence "file:dòng, lệnh + kết quả, link".
    Lệnh riêng, sau khi đọc kết quả thật. Không gộp start và done của một bước.
-5. Hết bước: wf finish <run>.
+5. Hết bước: wf finish <run>. Lệnh này liệt kê điều khác với flow và bắt chốt flow, xem mục FLOW.
+
+FLOW: quy trình của một loại việc trong dự án, dùng lại cho lần sau
+- Trước wf new: wf flow xem các loại đã có, wf flow <loại> in sẵn JSON. Chỉnh theo việc này, giữ id bước, giữ "flow": số bản. Loại mới: "flow": "new".
+- Cuối việc, chọn một:
+  wf finish <run> --keep: không có bài học mới. Đây là mặc định.
+  wf flow save <run> -f <file> với {"why": "...", "steps": [...]}, rồi wf finish <run>: lần đầu, hoặc có bài học đúng cho mọi lần sau.
+  wf finish <run> --no-flow "lý do": việc không lặp lại.
+- Viết flow cho việc sau, không kể việc này. Lời chủ dặn, bước làm lại: thường là một dòng accept (đạt khi) của bước đã có, ít khi là bước mới.
 
 LUẬT
 - Một bước = một kết quả kiểm được. Bước chạy song song: cùng deps.
 - gate: true cho bước đụng prod, dữ liệu, người khác. Lệnh thoát mã 3 = chờ chủ.
-- Mở cổng: wf start <ref> --note "bản nào, đã kiểm gì". Được duyệt: chạy lại wf start thành lệnh riêng, rồi mới deploy.
+- Mở cổng: wf start <ref> --note "bản nào, đã kiểm gì". Được duyệt: chạy lại wf start thành lệnh riêng, rồi mới deploy. Duyệt chỉ có giá trị cho đúng code lúc xin: xin khi mọi kiểm tra đã xong, code đổi thì xin lại.
 - Lỗi: wf fail <ref> --reason "...", rồi wf retry (lần ${MAX_FREE_TRIES + 1} trở đi phải xin chủ), wf skip hoặc wf ask.
 - Workflow luôn khớp thực tế: có điều mới thì đối chiếu trước, làm sau. Bước xong nào hết đúng: wf retry bước sớm nhất bị ảnh hưởng.
 - Đổi kế hoạch: wf status <run> lấy rev, rồi wf plan <run> --rev N -f <file> với đủ danh sách bước.

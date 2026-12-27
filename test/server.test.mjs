@@ -199,7 +199,8 @@ test('the same request id twice gives the same reply and one write', async () =>
   assert.equal((await cmd(port, 'start', { ref: `${run}/g` }, { id: 'gate-request' })).text, gate.text);
   await cmd(port, 'start', { ref: `${run}/g` });
   await cmd(port, 'done', { ref: `${run}/g.1`, note: 'x', evidence: 'y' });
-  const finish = await cmd(port, 'finish', { run }, { id: 'finish-request' });
+  const finish = await cmd(port, 'finish', { run, noFlow: 'thử' }, { id: 'finish-request' });
+  assert.equal(finish.status, 200);
   await close();
   const again = await boot({ home });
   assert.equal((await cmd(again.port, 'finish', { run }, { id: 'finish-request' })).text, finish.text, 'also after a restart, on a closed run');

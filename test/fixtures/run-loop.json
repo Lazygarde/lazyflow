@@ -25,7 +25,8 @@
       "layer": 0,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "cache",
@@ -46,7 +47,8 @@
       "layer": 1,
       "ready": false,
       "waiting": false,
-      "signalAt": "2026-12-26T08:53:00.000Z"
+      "signalAt": "2026-12-26T08:53:00.000Z",
+      "accept": null
     },
     {
       "id": "index",
@@ -67,7 +69,8 @@
       "layer": 1,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "so",
@@ -89,7 +92,8 @@
       "layer": 2,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "bao",
@@ -110,7 +114,8 @@
       "layer": 3,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     }
   ],
   "decisions": [
@@ -337,5 +342,6 @@
     "done": 1,
     "total": 5
   },
-  "open": 0
+  "open": 0,
+  "flow": null
 }

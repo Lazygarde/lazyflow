@@ -25,7 +25,8 @@
       "layer": 0,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "s2",
@@ -46,7 +47,8 @@
       "layer": 1,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "s3",
@@ -67,7 +69,8 @@
       "layer": 1,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     },
     {
       "id": "s4",
@@ -89,7 +92,8 @@
       "layer": 2,
       "ready": false,
       "waiting": false,
-      "signalAt": null
+      "signalAt": null,
+      "accept": null
     }
   ],
   "decisions": [],
@@ -202,5 +206,6 @@
     "done": 4,
     "total": 4
   },
-  "open": 0
+  "open": 0,
+  "flow": null
 }

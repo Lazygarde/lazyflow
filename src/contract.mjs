@@ -18,6 +18,7 @@ export const LIMITS = Object.freeze({
   goal: 80,
   kind: 12,
   title: 32,
+  accept: 80,
   note: 80,
   reason: 80,
   evidence: 200,
@@ -34,11 +35,12 @@ export const FIELD_PATHS = Object.freeze({
   goal: ['run.goal'],
   kind: ['run.kind'],
   title: ['step.title'],
+  accept: ['step.accept'],
   note: ['step.note'],
   reason: ['step.reason'],
   evidence: ['step.evidence'],
   question: ['decision.q'],
-  why: ['decision.why'],
+  why: ['decision.why', 'flow.versions[].why'],
   optionLabel: ['decision.options[].label'],
   optionEffect: ['decision.options[].effect'],
   agentName: ['agent.name', 'step.actor'],
@@ -52,6 +54,7 @@ export const COUNTS = Object.freeze({
 
 export const MAX_FREE_TRIES = 3; // `retry` that would create try 4 or more needs the owner
 export const EVENTS_MAX = 500; // per run, oldest dropped
+export const FLOW_VERSIONS_MAX = 50; // per flow, oldest dropped
 export const REQUESTS_MAX = 200; // remembered request ids per run
 export const CLOSED_RUNS_MAX = 50; // closed runs in GET /api/runs
 export const BODY_MAX = 262144; // bytes
@@ -62,6 +65,7 @@ export const SILENT_MS = 300000; // UI shows "im N phút"
 export const HOOK_TIMEOUT_S = 3; // in settings.local.json
 export const HOOK_DEADLINE_MS = 2000; // the client's own limit, below HOOK_TIMEOUT_S
 export const HELD_MS = 300000; // unknown agent ids are kept this long
+export const GATE_CHECK_MS = 10000; // open gates are compared with the code this often
 export const SIGNAL_MS = 30000; // same `doing` again is written only after this
 
 export const RUN_STATUS = Object.freeze(['active', 'done', 'cancelled']);
@@ -72,10 +76,10 @@ export const PERMIT_KINDS = Object.freeze(['gate', 'skip', 'retry']); // option 
 export const AGENT_STATUS = Object.freeze(['running', 'done', 'failed', 'lost']);
 export const EVENT_TYPES = Object.freeze([
   'new', 'plan', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'reset',
-  'ask', 'gate', 'answer', 'finish', 'cancel',
+  'ask', 'gate', 'stale', 'answer', 'finish', 'cancel',
 ]);
 export const COMMANDS = Object.freeze([
-  'new', 'plan', 'take', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'agent', 'ask', 'finish', 'cancel',
+  'new', 'plan', 'take', 'start', 'note', 'done', 'fail', 'skip', 'retry', 'agent', 'ask', 'finish', 'cancel', 'flow',
 ]);
 export const HOOK_COMMANDS = Object.freeze(['agent', 'touch', 'delivered']); // what handleHook may return
 export const AGENT_ACTIONS = Object.freeze(['start', 'doing', 'done', 'fail']); // wf agent, /api/cmd
@@ -110,6 +114,7 @@ export const PERMIT_WHY = Object.freeze({
   retry: `Đã làm từ ${MAX_FREE_TRIES} lần`,
 }); // used when the agent gave no text; skip always has a reason
 
+export const FLOW_VERDICTS = Object.freeze(['saved', 'keep', 'none']); // run.flow.verdict, null while undecided
 export const RUN_ID_RE = /^r[0-9a-z]{3,5}$/;
 export const STEP_ID_RE = /^[a-z][a-z0-9_-]{0,15}$/;
 export const DECISION_ID_RE = /^(r[0-9a-z]{3,5})-d([1-9]\d*)$/; // group 1 = run id
@@ -117,6 +122,13 @@ export const AGENT_ID_RE = /^a[1-9]\d*$/; // unique inside one run
 export const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 // Titles that force gate: true. Test only on NFC text. \b does not work next to "á".
 export const GATE_RE = /(?<![\p{L}\p{N}])(?:prod|production|publish|release|migrate|delete|xoá|xóa|phát\s+hành)(?![\p{L}\p{N}])/iu;
+/** `Fix bug`, `fix-bug` and `fixbug` are one kind of job. */
+export const flowKey = (kind) => {
+  const text = String(kind).normalize('NFC').toLowerCase();
+  return text.replace(/[^\p{L}\p{N}]/gu, '') || text.trim();
+};
+// Facts of one job that must not enter a flow: versions, issue numbers, commits, file:line, test counts.
+export const FLOW_DETAIL_RE = /(?<![\p{L}\p{N}.])(?:v\d+(?:\.\d+)+|v\d{2,}|\d+\.\d+\.\d+|(?:alpha|beta|rc)[.-]?\d+|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}|\d{2,}\/\d{2,}|[\w./-]+\.\w+:\d+)(?![\p{L}\p{N}])|#\d+/iu;
 // Agent tool description: "[r7k2/s3.2] Tên ngắn" -> group 1 = ref, group 2 = agent name.
 export const AGENT_REF_RE = /^\[([^\]\s]+)\]\s*(.*)$/u;
 // One plain wf command: never blocked by the Bash guard.
@@ -148,6 +160,8 @@ export const ERRORS = Object.freeze({
   E_NO_STEP: e(2, 404, '{ref}: không có bước này, xem wf status {run}'),
   E_NO_DECISION: e(2, 404, '{decision}: không có câu hỏi này'),
   E_NO_AGENT: e(2, 404, '{ref}: không có agent "{agent}" đang chạy'),
+  E_NO_FLOW: e(2, 404, '{kind}: chưa có flow, xem wf flow'),
+  E_NO_VERSION: e(2, 404, '{kind}: không quay lại được bản v{n}'),
   E_ROUTE: e(2, 404, '{what}: không có đường dẫn này'),
   // rules
   E_RUN_CLOSED: e(2, 409, '{run}: đã đóng, tạo run mới bằng wf new'),
@@ -156,6 +170,7 @@ export const ERRORS = Object.freeze({
   E_DEPS: e(2, 409, '{ref}: phải xong {deps} trước'),
   E_OPEN: e(2, 409, '{ref}: {decision} chưa được chốt, chạy wf wait {decision}'),
   E_NEED_NOTE: e(2, 409, '{ref}: chủ đã từ chối {decision}, thêm {flag} nói đã đổi gì'),
+  E_STALE: e(2, 409, '{ref}: duyệt hết hiệu lực, code đã đổi sau khi xin ({what}). wf retry bước hết đúng, hoặc kiểm bản mới rồi wf start với --note mới'),
   E_BUSY: e(2, 409, '{ref}: bước sau {step} đang chạy, chờ xong hoặc wf fail trước'),
   E_UNFINISHED: e(2, 409, '{run}: còn {steps}, làm xong hoặc wf cancel'),
   E_REV: e(2, 409, '{run}: plan đang ở rev {rev}, xem wf status {run} rồi sửa lại'),
@@ -164,6 +179,13 @@ export const ERRORS = Object.freeze({
   E_ID_USED: e(2, 409, '{step}: id đã bỏ, dùng id mới'),
   E_ANSWERED: e(2, 409, '{decision}: đã chốt rồi'),
   E_VOID: e(2, 409, '{decision}: đã huỷ, xem wf status {run}'),
+  E_FLOW: e(2, 409, '{kind}: đã có flow v{n}. Chỉnh JSON dưới cho việc này, giữ id bước, rồi wf new lại'),
+  E_FLOW_KIND: e(2, 409, '{kind}: chưa có flow. Đã có: {kinds}. Cùng loại thì dùng kind đó, loại mới thì thêm "flow": "new"'),
+  E_FLOW_GATE: e(2, 409, '{steps}: cổng duyệt của flow, phải giữ. Việc này không cần thì wf skip, chủ chốt'),
+  E_FLOW_BASE: e(2, 409, '{kind}: flow đang ở v{n}. Gộp vào JSON dưới, rồi lưu lại với "base": {n}'),
+  E_FLOW_SAME: e(2, 409, '{kind}: giống hệt v{n}, dùng wf finish {run} --keep'),
+  E_FLOW_DETAIL: e(2, 400, '{field}: "{what}" là chi tiết của một việc, viết chung cho mọi lần'),
+  E_FLOW_END: e(2, 409, '{run}: chốt flow {kind} rồi mới đóng'),
   // hooks and install
   E_AGENT_REF: e(2, 409, 'mô tả agent phải là "[{ref}] Tên ngắn"'),
   E_AGENT_NAME: e(2, 409, '{ref}: đang có agent "{agent}", đặt tên khác'),

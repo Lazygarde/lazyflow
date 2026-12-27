@@ -4,14 +4,14 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ENV, EXIT, WfError, clip, parseRef } from '../src/contract.mjs';
+import { ENV, EXIT, WfError, clip, flowKey, parseRef } from '../src/contract.mjs';
 import { briefLines, connect, exitOf, findServer, settings, statusHead, statusLines, waitLines } from '../src/client.mjs';
 
 const { env, stdin, stdout, stderr } = process;
 const STOP_WAIT_MS = 5000;
 
 const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, chủ chốt trên trang web
-  wf new [-f file]                         JSON {goal, kind, steps: [{id, title, deps, gate}]}
+  wf new [-f file]                         JSON {goal, kind, flow, steps: [{id, title, deps, gate, accept}]}
   wf plan <run> --rev N [-f file]          JSON {steps}: cả danh sách mới
   wf take <run>                            phiên này nhận làm tiếp run
   wf start <ref> [--note T] [--as N]
@@ -26,7 +26,9 @@ const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, ch�
   wf wait <quyết định> [--max giây]
   wf status [run]
   wf brief <ref> [--as N]                  việc của một worker và cách báo
-  wf finish <run>
+  wf finish <run> [--keep | --no-flow T]   giữ nguyên flow, hoặc không lưu
+  wf flow [loại]                           flow của dự án này
+  wf flow save <run> [-f file]             JSON {why, steps, base}: lưu flow cho lần sau
   wf cancel <run> --reason T
   wf ui [run] | wf serve | wf stop | wf guide
   wf install|uninstall [--project dir] [--yes]
@@ -50,7 +52,8 @@ const CALLS = {
   wait: { pos: [1, 1], opts: { '--max': false } },
   status: { pos: [0, 1] },
   brief: { pos: [1, 1], opts: { '--as': false } },
-  finish: { pos: [1, 1] },
+  finish: { pos: [1, 1], opts: { '--no-flow': false }, flags: ['--keep'] },
+  flow: { pos: [0, 2], opts: { '-f': false } },
   cancel: { pos: [1, 1], opts: { '--reason': true } },
   ui: { pos: [0, 1] },
   serve: { pos: [0, 0] },
@@ -73,7 +76,7 @@ function parseCall([name, ...words]) {
   const call = { name, pos: [], opts: {}, json: false };
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i];
-    const [, long, inline] = /^(--[a-z]+)=(.*)$/su.exec(word) ?? [];
+    const [, long, inline] = /^(--[a-z-]+)=(.*)$/su.exec(word) ?? [];
     if (word === '--help' || word === '-h') return { help: true };
     if (word === '--json') call.json = true;
     else if (flags.includes(word)) call.opts[word] = true;
@@ -82,7 +85,7 @@ function parseCall([name, ...words]) {
       i += 1;
       if (i >= words.length) throw usage(`wf ${name}: ${word} thiếu giá trị`);
       call.opts[word] = words[i];
-    } else if (/^--?[a-z]+$/.test(word)) throw usage(`wf ${name} ${word}`);
+    } else if (/^--?[a-z][a-z-]*$/.test(word)) throw usage(`wf ${name} ${word}`);
     else call.pos.push(word);
   }
   if (call.pos.length < min) throw usage(`wf ${name}: thiếu tham số`);
@@ -117,7 +120,7 @@ function number(call, option, re) {
 
 /** Call -> args of POST /api/cmd. */
 const COMMAND_ARGS = {
-  new: async (call) => { const { goal, kind, steps } = await readJson(call); return { goal, kind, steps }; },
+  new: async (call) => { const { goal, kind, flow, steps } = await readJson(call); return { goal, kind, flow, steps }; },
   plan: async (call) => {
     const rev = number(call, '--rev', /^\d{1,9}$/);
     return { run: call.pos[0], rev, steps: (await readJson(call)).steps };
@@ -134,7 +137,11 @@ const COMMAND_ARGS = {
     return { ref, action, name: opts['--as'], doing };
   },
   ask: async (call) => { const { q, why, options, rec } = await readJson(call); return { ref: call.pos[0], q, why, options, rec }; },
-  finish: ({ pos: [run] }) => ({ run }),
+  finish: ({ pos: [run], opts }) => {
+    if (opts['--keep'] && opts['--no-flow'] !== undefined) throw usage('wf finish: --keep hoặc --no-flow');
+    return { run, keep: opts['--keep'], noFlow: opts['--no-flow'] };
+  },
+  flow: async (call) => { const { why, steps, base } = await readJson(call); return { run: call.pos[1], why, steps, base }; },
   cancel: ({ pos: [run], opts }) => ({ run, reason: opts['--reason'] }),
 };
 
@@ -156,9 +163,9 @@ const LOCAL = {
     const max = call.opts['--max'] === undefined ? null : number(call, '--max', /^\d{1,9}(\.\d+)?$/);
     const [id] = call.pos;
     const reply = await (await connect(env)).wait(id, max);
-    const { decision, run } = reply.body;
+    const { decision, run, ref, stale } = reply.body;
     if (decision?.status === 'void') {
-      const error = new WfError('E_VOID', { decision: id, run });
+      const error = stale ? new WfError('E_STALE', { ref, what: stale }) : new WfError('E_VOID', { decision: id, run });
       if (call.json) return show(call, reply, null, error.exit);
       throw error;
     }
@@ -184,6 +191,21 @@ const LOCAL = {
     const reply = await (await connect(env)).get(runPath(run));
     const lines = reply.status === 200 ? briefLines(reply.body, ref, call.opts['--as']) : [];
     return show(call, reply, () => lines);
+  },
+  async flow(call) {
+    const [kind, run] = call.pos;
+    if (run !== undefined && kind !== 'save') throw usage(`wf flow ${clip(kind, 20)}`);
+    if (run !== undefined) return sendCommand(call);
+    const reply = await (await connect(env)).get(`/api/flows?cwd=${encodeURIComponent(process.cwd())}`);
+    const flows = reply.body.flows ?? [];
+    const { currentOf, flowLines, flowName } = await import('../src/flows.mjs');
+    if (kind === undefined) {
+      return show(call, reply, () => (flows.length
+        ? flows.map((f) => `${flowName(f)}, ${currentOf(f).steps.length} bước: ${currentOf(f).why}`) : ['chưa có flow nào']));
+    }
+    const flow = flows.find((f) => flowKey(f.kind) === flowKey(kind));
+    if (!flow && reply.status === 200) throw new WfError('E_NO_FLOW', { kind: clip(kind, 40) });
+    return show(call, reply, () => flowLines(flow));
   },
   async ui(call) {
     const client = await connect(env);
@@ -237,13 +259,17 @@ for (const name of ['install', 'uninstall']) {
   });
 }
 
+async function sendCommand(call) {
+  const args = await COMMAND_ARGS[call.name](call);
+  const reply = await (await connect(env)).command(call.name, args);
+  return show(call, reply, (body) => body.lines, reply.body.exit);
+}
+
 async function main(words) {
   const call = parseCall(words);
   if (call.help) { stdout.write(USAGE); return EXIT.ok; }
   if (Object.hasOwn(LOCAL, call.name)) return LOCAL[call.name](call);
-  const args = await COMMAND_ARGS[call.name](call);
-  const reply = await (await connect(env)).command(call.name, args);
-  return show(call, reply, (body) => body.lines, reply.body.exit);
+  return sendCommand(call);
 }
 
 for (const stream of [stdout, stderr]) stream.on('error', (err) => { if (err.code !== 'EPIPE') throw err; });

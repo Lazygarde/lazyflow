@@ -1,6 +1,6 @@
 # HANDOFF: stepgate
 
-Cập nhật: 26/12/2026. Đọc file này trước, rồi `docs/SPEC.md` (contract) và `README.md` (cách dùng).
+Cập nhật: 27/12/2026. Đọc file này trước, rồi `docs/SPEC.md` (contract) và `README.md` (cách dùng).
 
 ## Tình hình
 MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đúng thứ tự, chủ theo dõi và chốt trên http://127.0.0.1:4517.
@@ -10,23 +10,27 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 - Ưu tiên số 1 của chủ: chữ cực ngắn, đủ ý, đúng keyword. Giới hạn chặn bằng code (`LIMITS`), vượt là lỗi, không tự cắt.
 - Luật cho agent phải là nguyên tắc chung, không vá theo từng tình huống.
 - Chỉ server ghi dữ liệu; mỗi run một file JSON ở `~/.stepgate/runs`.
-- `src/contract.mjs` là nguồn duy nhất cho hằng số, giới hạn, câu lỗi. Đổi hành vi thì sửa cả `docs/SPEC.md` (test chặn quá 250 dòng, đang đúng 250).
+- `src/contract.mjs` là nguồn duy nhất cho hằng số, giới hạn, câu lỗi. Đổi hành vi thì sửa cả `docs/SPEC.md` (test chặn quá 250 dòng, đang 249).
 - Run thuộc phiên tạo nó; phiên khác nhận bằng `wf take`. Worker không bao giờ take.
 - Hook không báo hết mọi việc: `TaskStop` không bắn `SubagentStop`, nên thẻ được đóng ở `PostToolUse` của `TaskStop`.
+- Duyệt chỉ có giá trị cho đúng code lúc xin (`src/gitstate.mjs`): code đổi thì câu hỏi hoặc lần duyệt tự hết hiệu lực (`E_STALE`). Không kiểm nữa khi bước đã chạy; thư mục ngoài git thì không kiểm.
+- Flow (`docs/FLOWS.md`): mỗi dự án + loại việc có một quy trình lưu lại, nhiều bản, ở `~/.stepgate/flows`. `wf new` bắt đọc bản hiện tại, `wf finish` bắt chốt giữ, cải thiện hay không lưu. Lưu tự động, chủ quay lại bản cũ trên trang.
+- `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Tool chưa tự kiểm điều này, agent tự nói trong bằng chứng.
 - `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
 
 | Phần | File |
 |---|---|
 | Luật, trạng thái | `src/core.mjs`, `src/contract.mjs` |
 | Server, lưu trữ, CLI | `src/server.mjs`, `src/store.mjs`, `src/client.mjs`, `bin/wf.mjs` |
+| Flow | `src/flows.mjs`, `docs/FLOWS.md` |
 | Trang web | `web/` |
 | Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 130/130.
-- Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e).
-- Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Chưa chạy lại a-e. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
+- `npm test`: 156/156.
+- Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
+- Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
 - Chưa thử: chờ chốt nhiều giờ, `pi`, Safari/Firefox, việc 1-2 bước có bị tạo run thừa không.
 - Hạn chế đã biết:
   - Là cổng quy trình, không phải lớp bảo mật.
@@ -35,7 +39,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
   - Hook và lệnh `wf` trỏ thẳng vào thư mục này: dời thư mục thì tạo lại link và chạy lại `wf install`.
 
 ## Việc tiếp theo
-1. Chạy lại `npm run e2e -- a|b|c|d|e` (gọi model thật, tốn tiền), thêm kịch bản dừng subagent bằng `TaskStop`.
+1. Chạy lại `npm run e2e -- a|b|c|d|e|f` (gọi model thật, tốn tiền), thêm kịch bản dừng subagent bằng `TaskStop`.
 2. Quyết định bật guard cho holysheet: `.stepgate.json` chặn `gh workflow run release-pipeline`.
 3. Thử việc 1-2 bước và phiên chờ chốt nhiều giờ.
 

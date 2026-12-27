@@ -82,7 +82,9 @@ button:disabled { opacity: .55; }
 .run h1 { font-size: 22px; }
 .run .meta { display: flex; align-items: baseline; gap: 10px; }
 .run .meta b { font-size: 17px; font-variant-numeric: tabular-nums; }
-.run .reason { flex-basis: 100%; }
+.run .reason, .run .change { flex-basis: 100%; }
+.tag.flow { border-color: var(--edge); color: var(--run); font-weight: 600; }
+.tag.flow:hover { border-color: var(--text); }
 
 /* steps */
 .work { position: relative; }
@@ -159,6 +161,10 @@ button:disabled { opacity: .55; }
 .rows li > span, .rows li > b { display: block; }
 .rows .head { display: flex; }
 .rows .wait { color: var(--wait); }
+.rows .change, .accept { display: block; color: var(--soft); font-size: 13px; }
+.rows .second { padding: 3px 10px; margin-top: 4px; font-size: 13px; }
+.flow-steps { display: grid; gap: 8px; margin-top: 12px; font-size: 14px; }
+.flow-steps b { font-weight: 550; }
 .events { display: grid; gap: 7px; font-size: 14px; }
 .events li { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
 .events b { font-weight: 600; margin-inline-end: 8px; }

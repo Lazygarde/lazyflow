@@ -5,10 +5,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
+  APP, BODY_MAX, CLOSED_RUNS_MAX, DECISION_ID_RE, GATE_CHECK_MS, HEADER, HOST, PROTOCOL, REQUEST_ID_RE, SSE_PING_MS, WAIT_MAX_S,
   WfError, clip, formatRef, parseRef, toListItem, toSnapshot,
 } from './contract.mjs';
-import { answerDecision, createRun, runCommand, runHookCommands, runIdOf } from './core.mjs';
+import { answerDecision, checkSavable, createRun, gateState, linkFlow, runCommand, runHookCommands, runIdOf, staleGate } from './core.mjs';
+import { currentOf, finishFlow, flowId, flowName, pickFlow, revertFlow, saveFlow } from './flows.mjs';
+import { changedSince, projectOf, readState } from './gitstate.mjs';
 import { getHealth } from './client.mjs';
 import { logPath, makeHome, openStore } from './store.mjs';
 
@@ -117,7 +119,7 @@ const nullOr = (value, type, field, need) => {
  * port 0 = any free port. Throws LostRace when a live server already owns `home`.
  * Installs no signal handler. `handleHook` replaces src/hook-server.mjs in tests.
  */
-export async function startServer({ home: homeInput, port: wanted, handleHook = null }) {
+export async function startServer({ home: homeInput, port: wanted, handleHook = null, gateCheckMs = GATE_CHECK_MS }) {
   const home = makeHome(homeInput);
   const startedAt = new Date().toISOString();
   const lockFile = join(home, 'server.lock');
@@ -144,6 +146,10 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     for (const w of [...waiters]) if (w.run === run.id) w.check();
   }
 
+  function onFlow(flow) {
+    for (const res of streams) res.write(`data: ${JSON.stringify({ flow: flow.id, n: currentOf(flow).n })}\n\n`);
+  }
+
   const entryOf = (id) => {
     const entry = typeof id === 'string' ? store.get(id) : undefined;
     if (!entry) throw new WfError('E_NO_RUN', { run: clip(id, 40) || '(trống)' });
@@ -154,6 +160,42 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     return id;
   };
 
+  /** Inside a job. Throws E_STALE, stored, when the code changed since this gate was asked. */
+  async function checkGate(entry, gate) {
+    const files = gate ? await changedSince(gate.state) : [];
+    if (!files.length) return;
+    const { entry: next, error } = staleGate(entry, gate.decision.id, files, now());
+    await store.commit(next);
+    throw error;
+  }
+
+  /** Open gates: a change seen twice in a row withdraws the question, so a short-lived file does not. */
+  const suspects = new Set();
+  let checking = false;
+  async function checkOpenGates() {
+    if (checking || closing) return;
+    checking = true;
+    try {
+      for (const { run } of store.all().filter((e) => e.run.status === 'active')) {
+        for (const { id, step } of run.decisions.filter((d) => d.kind === 'gate' && d.status === 'open')) {
+          const gate = gateState(store.get(run.id), step);
+          if (gate?.decision.id !== id) continue;
+          const changed = (await changedSince(gate.state)).length > 0;
+          if (!changed) suspects.delete(id);
+          else if (!suspects.has(id)) suspects.add(id);
+          else {
+            suspects.delete(id);
+            await store.enqueue(async () => {
+              const entry = store.get(run.id);
+              const current = gateState(entry, step);
+              if (current?.decision.id === id && current.decision.status === 'open') await checkGate(entry, current);
+            }).catch((err) => { if (err.code !== 'E_STALE') throw err; });
+          }
+        }
+      }
+    } catch (err) { log(`gate check: ${err.message}`); } finally { checking = false; }
+  }
+
   function command({ id, cmd, args, session, cwd }) {
     requestId(id);
     nullOr(session, 'string', 'session', 'chữ');
@@ -163,9 +205,35 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
       const runId = runIdOf(cmd, args);
       const ctx = { now: now(), session: session || null, cwd, url };
       if (runId === null) {
+        if (typeof args.kind === 'string' && typeof cwd === 'string' && cwd) {
+          const project = await projectOf(cwd);
+          ctx.flow = pickFlow({ project, flows: store.flows(project), kind: args.kind, flow: args.flow, steps: args.steps });
+        }
         const { entry, body } = createRun(store.newRunId(), args, ctx);
         await store.commit(entry, { id, body });
         return body;
+      }
+      if (cmd === 'flow') {
+        // The flow first: after a crash in between, the same call replaces its own version and links the run.
+        const entry = entryOf(runId);
+        checkSavable(entry.run);
+        const project = entry.run.flow?.project ?? await projectOf(entry.run.cwd);
+        const flow = saveFlow(store.flow(flowId(project, entry.run.kind)) ?? null, { run: entry.run, project, args, now: ctx.now });
+        await store.commitFlow(flow);
+        const linked = linkFlow(entry, { id: flow.id, project, version: currentOf(flow), name: flowName(flow) }, ctx.now);
+        await store.commit(linked.entry, { id, body: linked.body });
+        return linked.body;
+      }
+      if (cmd === 'finish') {
+        ctx.finishFlow = (run, given) => finishFlow(run, store.flow(run.flow.id) ?? null, given);
+      }
+      if (cmd === 'start') {
+        const entry = entryOf(runId);
+        const step = entry.run.steps.find((s) => s.id === parseRef(args.ref).step);
+        if (step?.gate && step.status === 'pending') {
+          await checkGate(entry, gateState(entry, step.id));
+          ctx.codeState = (typeof cwd === 'string' && cwd && await readState(cwd)) || await readState(entry.run.cwd);
+        }
       }
       const { entry, body, wrote } = runCommand(entryOf(runId), cmd, args, ctx);
       if (wrote) await store.commit(entry, { id, body });
@@ -186,9 +254,25 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     return store.enqueue(async () => {
       const old = store.replyOf(id);
       if (old) return old;
-      const { entry, body } = answerDecision(decisionEntry(decisionId).entry, decisionId, { option: option ?? null, note: note ?? null }, now());
+      const asked = decisionEntry(decisionId);
+      if (option === 0 && asked.decision.kind === 'gate' && asked.decision.status === 'open') {
+        await checkGate(asked.entry, gateState(asked.entry, asked.decision.step));
+      }
+      const { entry, body } = answerDecision(asked.entry, decisionId, { option: option ?? null, note: note ?? null }, now());
       await store.commit(entry, { id, body });
       return body;
+    });
+  }
+
+  /** From the page only, like an answer. */
+  function revert(flow, { id, to }) {
+    requestId(id);
+    return store.enqueue(async () => {
+      const old = store.flow(flow);
+      if (!old) throw new WfError('E_NO_FLOW', { kind: clip(flow, 40) });
+      const next = revertFlow(old, to, now());
+      await store.commitFlow(next);
+      return { ok: true, data: { flow: next } };
     });
   }
 
@@ -210,9 +294,11 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     if (payload === null || typeof payload !== 'object') throw new WfError('E_TYPE', { field: 'payload', need: '{...}' });
     nullOr(pattern, 'string', 'pattern', 'chữ');
     handleHook ??= (await import('./hook-server.mjs')).handleHook;
+    const project = payload.hook_event_name === 'SessionStart' && typeof payload.cwd === 'string' && payload.cwd ? await projectOf(payload.cwd) : null;
     return store.enqueue(async () => {
+      const flows = project === null ? [] : store.flows(project).map(flowName);
       const active = store.all().filter((e) => e.run.status === 'active').map((e) => ({ run: e.run, delivered: e.meta.delivered }));
-      const result = handleHook({ mode, payload, pattern: pattern ?? null, active, mem: hookMemory, now: now() });
+      const result = handleHook({ mode, payload, pattern: pattern ?? null, active, flows, mem: hookMemory, now: now() });
       await applyHookCommands(result.commands);
       hookMemory = result.mem;
       return { ok: true, reply: result.reply };
@@ -263,6 +349,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     sendJson(res, 200, {
       now: now(), run: run.id, goal: run.goal, ref: formatRef({ run: run.id, step: decision.step, try: decision.try }),
       title: run.steps.find((s) => s.id === decision.step)?.title ?? null, decision,
+      stale: entry.meta.stale?.[id] ?? null,
     });
   }
 
@@ -298,22 +385,33 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     if (req.method === 'GET') {
       if (path === '/health') return sendJson(res, 200, { app: APP, v: PROTOCOL, pid: process.pid, home, port, startedAt });
       if (path === '/api/runs') return sendJson(res, 200, listRuns());
+      if (path === '/api/flows') {
+        const cwd = query.get('cwd');
+        return sendJson(res, 200, { now: now(), flows: store.flows(cwd ? await projectOf(cwd) : null) });
+      }
       if (path === '/api/events') return openStream(res);
       if (path === '/favicon.ico') return res.writeHead(204).end();
       if (STATIC.has(path)) return sendStatic(res, path);
       const run = part(/^\/api\/runs\/([^/]+)$/);
       if (run) return sendJson(res, 200, toSnapshot(entryOf(run).run, now()));
+      const flow = part(/^\/api\/flows\/([^/]+)$/);
+      if (flow) {
+        if (!store.flow(flow)) throw new WfError('E_NO_FLOW', { kind: clip(flow, 40) });
+        return sendJson(res, 200, store.flow(flow));
+      }
       const decision = part(/^\/api\/decisions\/([^/]+)$/);
       if (decision) return sendDecision(res, decision, query.get('wait'));
       throw unknown();
     }
     const decision = part(/^\/api\/decisions\/([^/]+)\/answer$/);
-    if (req.method !== 'POST' || !(decision || path === '/api/cmd' || path === '/api/hook')) throw unknown();
+    const reverted = part(/^\/api\/flows\/([^/]+)\/revert$/);
+    if (req.method !== 'POST' || !(decision || reverted || path === '/api/cmd' || path === '/api/hook')) throw unknown();
     const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     if (type !== 'application/json' || req.headers[HEADER.toLowerCase()] !== '1') throw new WfError('E_HEADER');
-    if (decision && origin === undefined) throw new WfError('E_OWNER');
+    if ((decision || reverted) && origin === undefined) throw new WfError('E_OWNER');
     const body = await readBody(req);
     if (decision) return sendJson(res, 200, await answer(decision, body));
+    if (reverted) return sendJson(res, 200, await revert(reverted, body));
     return sendJson(res, 200, await (path === '/api/cmd' ? command(body) : hook(body)));
   }
 
@@ -338,11 +436,14 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
   });
   const ping = setInterval(() => { for (const res of streams) res.write(': ping\n\n'); }, SSE_PING_MS);
   ping.unref();
+  const gateCheck = setInterval(checkOpenGates, gateCheckMs);
+  gateCheck.unref();
 
   /** Finishes the queue, answers what is running, closes connections, removes the lock. */
   function close() {
     closing ??= (async () => {
       clearInterval(ping);
+      clearInterval(gateCheck);
       const closed = new Promise((resolve) => { server.close(resolve); });
       for (const res of streams) res.end();
       for (const w of [...waiters]) w.end();
@@ -358,7 +459,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
   }
 
   try {
-    store = openStore({ home, log, onWrite });
+    store = openStore({ home, log, onWrite, onFlow });
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(wanted, HOST, () => {
@@ -376,6 +477,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     server.on('error', (err) => log(`server: ${err.stack}`));
   } catch (err) {
     clearInterval(ping);
+    clearInterval(gateCheck);
     server.close();
     server.closeAllConnections();
     dropLock(lockFile, lock);
