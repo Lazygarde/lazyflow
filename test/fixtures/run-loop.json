@@ -133,12 +133,12 @@
       "why": "Nhớ càng lâu càng nhanh nhưng dễ cũ",
       "options": [
         {
-          "label": "1 phút",
+          "label": "1 min",
           "effect": "Gần như luôn mới, nhanh ít hơn"
         },
         {
-          "label": "10 phút",
-          "effect": "Nhanh hơn, giá có thể cũ 10 phút"
+          "label": "10 min",
+          "effect": "Nhanh hơn, giá có thể cũ 10 min"
         }
       ],
       "rec": 0,

@@ -84,11 +84,11 @@ test('install keeps other hooks, runs twice without a change, uninstall takes on
   const p = project(other);
   execFileSync('git', ['init', '-q'], { cwd: p.dir });
   const said = await p.in();
-  assert.match(said, /đừng commit: thêm \.agents\/hooks\.json, \.agents\/skills\/wf\/SKILL\.md/);
+  assert.match(said, /do not commit them: add \.agents\/hooks\.json, \.agents\/skills\/wf\/SKILL\.md/);
   assert.deepEqual([Object.keys(p.read()), p.read().lint], [['lint', 'stepgate'], other.lint]);
-  assert.match(readFileSync(join(p.dir, '.agents/skills/wf/SKILL.md'), 'utf8'), /## 7\. Trong Antigravity/);
+  assert.match(readFileSync(join(p.dir, '.agents/skills/wf/SKILL.md'), 'utf8'), /## 7\. In Antigravity/);
   assert.ok(!existsSync(join(p.dir, '.claude')));
-  assert.match(await p.in(), /^đã cài rồi/);
+  assert.match(await p.in(), /^already installed/);
   await p.un();
   assert.deepEqual(p.read(), other);
   assert.ok(!existsSync(join(p.dir, '.agents/skills')));

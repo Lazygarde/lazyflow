@@ -96,7 +96,7 @@ test('a closed run refuses every command', () => {
 
 test('new: checks in order, Vietnamese in the reply', () => {
   const t = make([step('s1'), step('s2', ['s1']), { id: 's3', title: 'Xoá cột cũ', deps: ['s2'] }, step('s4', [], { gate: true })]);
-  assert.deepEqual(t.body.lines, [`${RUN} rev 1, 4 bước`, 'cổng duyệt: s3, s4', `làm được: ${RUN}/s1.1, ${RUN}/s4.1`, `xem: http://x/?run=${RUN}`]);
+  assert.deepEqual(t.body.lines, [`${RUN} rev 1, 4 steps`, 'gates: s3, s4', `ready: ${RUN}/s1.1, ${RUN}/s4.1`, `see: http://x/?run=${RUN}`]);
   assert.deepEqual(t.body.data, { run: RUN, seq: 1, rev: 1, ready: [`${RUN}/s1.1`, `${RUN}/s4.1`] });
   assert.equal(t.run.session, 's-1');
 
@@ -114,12 +114,12 @@ test('new: checks in order, Vietnamese in the reply', () => {
 
 test('new and plan report every text error at once, before ids', () => {
   const bad = [{ id: 'a', title: 'x'.repeat(33) }, { id: 'a', title: '' }, { id: 'c', title: 'a\nb' }];
-  fails('E_LONG', () => make(bad), { more: ['E_EMPTY a.title: đang trống, phải viết', 'E_LINE c.title: chỉ một dòng, bỏ ký tự điều khiển'] });
+  fails('E_LONG', () => make(bad), { more: ['E_EMPTY a.title: is empty, write it', 'E_LINE c.title: one line only, no control characters'] });
   fails('E_LONG', () => make([{ id: 'a', title: '' }], { goal: 'g'.repeat(81), kind: 'k'.repeat(13) }), {
-    field: 'goal', more: ['E_LONG kind 13/12: viết lại ngắn hơn', 'E_EMPTY a.title: đang trống, phải viết'],
+    field: 'goal', more: ['E_LONG kind 13/12: rewrite it shorter', 'E_EMPTY a.title: is empty, write it'],
   });
   const t = make();
-  fails('E_LONG', () => t.plan(bad), { more: ['E_EMPTY a.title: đang trống, phải viết', 'E_LINE c.title: chỉ một dòng, bỏ ký tự điều khiển'] });
+  fails('E_LONG', () => t.plan(bad), { more: ['E_EMPTY a.title: is empty, write it', 'E_LINE c.title: one line only, no control characters'] });
   assert.equal(JSON.parse(JSON.stringify(new WfError('E_EMPTY', { field: 'x', more: ['y'] }))).more[0], 'y');
 });
 
@@ -163,7 +163,7 @@ test('done and skip that close the last step both name wf finish', () => {
   const t = make();
   for (const s of t.run.steps.slice(0, -1)) t.skip(s.id);
   const { id } = t.run.steps.at(-1);
-  assert.deepEqual(t.skip(id).lines.at(-1), `hết bước: wf finish ${t.run.id}`);
+  assert.deepEqual(t.skip(id).lines.at(-1), `no steps left: wf finish ${t.run.id}`);
 });
 
 test('start needs closed deps; skipped counts as closed', () => {
@@ -171,10 +171,10 @@ test('start needs closed deps; skipped counts as closed', () => {
   fails('E_DEPS', () => t.start('c'), { deps: 'a, b' });
   t.skip('a');
   fails('E_DEPS', () => t.start('c'), { deps: 'b' });
-  assert.deepEqual(t.run_('b').lines, [`${RUN}/b.1 xong`, `làm được: ${RUN}/c.1`]);
+  assert.deepEqual(t.run_('b').lines, [`${RUN}/b.1 done`, `ready: ${RUN}/c.1`]);
   t.start('c', { as: 'Mai', note: 'bắt tay' });
   assert.deepEqual([t.step('c').actor, t.step('c').note], ['Mai', 'bắt tay']);
-  assert.deepEqual(t.done('c').lines, [`${RUN}/c.1 xong`, `hết bước: wf finish ${RUN}`]);
+  assert.deepEqual(t.done('c').lines, [`${RUN}/c.1 done`, `no steps left: wf finish ${RUN}`]);
   assert.deepEqual(t.events('start').at(-1), {
     seq: 5, at: t.step('c').startedAt, type: 'start', step: 'c', try: 1, actor: 'Mai', text: 'bắt tay', evidence: null, decision: null,
   });
@@ -185,7 +185,7 @@ test('done needs note, evidence and no open question', () => {
   t.start('a');
   fails('E_TYPE', () => t.cmd('done', { ref: t.ref('a') }), { field: 'note' });
   fails('E_EMPTY', () => t.cmd('done', { ref: t.ref('a'), note: 'x', evidence: ' ' }), { field: 'evidence' });
-  assert.deepEqual(t.ask('a').lines, [`đã hỏi ${RUN}-d1`, `chạy: wf wait ${RUN}-d1`]);
+  assert.deepEqual(t.ask('a').lines, [`asked ${RUN}-d1`, `run: wf wait ${RUN}-d1`]);
   t.ask('a');
   fails('E_OPEN', () => t.done('a'), { decision: `${RUN}-d1`, ref: `${RUN}/a.1` });
   t.answer(`${RUN}-d1`, { option: 0 });
@@ -223,7 +223,7 @@ test('answer: rules for ask and permit', () => {
   t.start('g');
   fails('E_OPTION', () => t.answer(`${RUN}-d2`, { note: 'chỉ dặn' }));
   t.answer(`${RUN}-d2`, { option: 0 });
-  assert.equal(t.events('answer')[1].text, 'Duyệt');
+  assert.equal(t.events('answer')[1].text, 'Approve');
   t.ask('a');
   t.fail('a');
   fails('E_VOID', () => t.answer(`${RUN}-d3`, { option: 0 }));
@@ -234,7 +234,7 @@ test('gate: opens once, needs the owner, a rejected gate needs a new note', () =
   const first = t.start('g');
   assert.equal(first.exit, 3);
   assert.deepEqual(first.data, { run: RUN, seq: 2, ref: `${RUN}/g.1`, decision: `${RUN}-d1` });
-  assert.deepEqual(first.lines, [`chờ chủ chốt ${RUN}-d1: Cho làm "Việc g"?`, `chạy: wf wait ${RUN}-d1, được duyệt thì chạy lại lệnh vừa rồi`]);
+  assert.deepEqual(first.lines, [`waiting for the owner: ${RUN}-d1: Allow "Việc g"?`, `run: wf wait ${RUN}-d1, once approved run the same command again`]);
   const { q, why, options, rec, kind } = t.decision(1);
   assert.deepEqual({ q, why, options, rec, kind }, { q: permitQuestion('gate', 'Việc g', 2), why: PERMIT_WHY.gate, options: [...PERMIT_OPTIONS.gate], rec: null, kind: 'gate' });
   assert.equal(t.start('g', { note: 'khác' }).data.decision, `${RUN}-d1`);
@@ -261,7 +261,7 @@ test('a gate cannot be removed by replan, rename, gate:false or skip', () => {
   const t = make([step('a'), step('g', ['a'], { gate: true }), step('p', ['a'], { title: 'Publish gói' })]);
   fails('E_GATE_KEPT', () => t.plan([step('a'), step('p', ['a'], { title: 'Publish gói' })]), { step: 'g' });
   const plan = t.plan([step('a'), step('g', ['a'], { title: 'Tên hiền', gate: false }), step('p', ['a'], { title: 'Tên hiền', gate: false })]);
-  assert.equal(plan.lines[1], 'cổng duyệt: g, p');
+  assert.equal(plan.lines[1], 'gates: g, p');
   assert.ok(t.step('g').gate && t.step('p').gate);
   t.plan([step('a'), step('g', ['a']), step('p', ['a'])]);
   assert.ok(t.step('g').gate && t.step('p').gate, 'still a gate two plans later');
@@ -306,7 +306,7 @@ test('retry resets downstream and records who did what', () => {
   assert.equal(t.run.agents[0].status, 'running', 'fail does not touch cards');
   t.skip('d');
   const cBefore = t.step('c').updatedAt;
-  assert.deepEqual(t.retry('a', 'sai số liệu').lines, [`${RUN}/a.2 làm lại`, `làm được: ${RUN}/a.2, ${RUN}/x.1`]);
+  assert.deepEqual(t.retry('a', 'sai số liệu').lines, [`${RUN}/a.2 again`, `ready: ${RUN}/a.2, ${RUN}/x.1`]);
   assert.deepEqual(t.run.steps.map((s) => `${s.id}.${s.try} ${s.status}`), ['a.2 pending', 'b.2 pending', 'c.1 pending', 'd.1 pending', 'x.1 pending']);
   assert.equal(t.step('c').updatedAt, cBefore);
   for (const s of t.run.steps) for (const k of ['actor', 'note', 'evidence', 'reason', 'startedAt', 'endedAt']) assert.equal(s[k], null);
@@ -321,7 +321,7 @@ test('the 4th try needs the owner', () => {
   for (let n = 1; n < MAX_FREE_TRIES; n += 1) { t.start('a'); t.fail('a'); assert.equal(t.retry('a').exit, 0); }
   t.start('a'); t.fail('a', 'vẫn hỏng');
   assert.equal(t.retry('a').exit, 3);
-  assert.deepEqual([t.step('a').try, t.decision(1).kind, t.decision(1).why, t.decision(1).q], [3, 'retry', 'vẫn hỏng', 'Cho làm lại "Việc a", lần 4?']);
+  assert.deepEqual([t.step('a').try, t.decision(1).kind, t.decision(1).why, t.decision(1).q], [3, 'retry', 'vẫn hỏng', 'Try "Việc a" again, try 4?']);
   t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
   fails('E_NEED_NOTE', () => t.retry('a'), { flag: '--reason' });
   fails('E_NEED_NOTE', () => t.retry('a', 'vẫn hỏng'));
@@ -359,7 +359,7 @@ test('plan: rev, locked steps, removed ids, changed steps', () => {
   fails('E_LOCKED', () => t.plan([step('n'), step('a', ['n']), g]), { step: 'a' });
   const keep = structuredClone(t.step('z'));
   const body = t.plan([step('n', ['a']), g, step('a'), step('z')]);
-  assert.deepEqual(body.lines, [`${RUN} rev 2, 4 bước`, 'cổng duyệt: g', `làm được: ${RUN}/n.1, ${RUN}/g.1, ${RUN}/z.1`]);
+  assert.deepEqual(body.lines, [`${RUN} rev 2, 4 steps`, 'gates: g', `ready: ${RUN}/n.1, ${RUN}/g.1, ${RUN}/z.1`]);
   assert.deepEqual(t.run.steps.map((s) => s.id), ['n', 'g', 'a', 'z']);
   assert.deepEqual(t.step('z'), keep);
   assert.equal(t.decision(1).status, 'answered', 'an unchanged gate keeps its approval');
@@ -411,13 +411,13 @@ test('finish and cancel', () => {
   t.retry('b');
   fails('E_OPEN', () => t.cmd('finish', { run: RUN }), { decision: `${RUN}-d1` });
   t.answer(`${RUN}-d1`, { option: 1, note: 'chưa đủ' });
-  assert.deepEqual(t.cmd('finish', { run: RUN }).lines, [`${RUN} xong`]);
+  assert.deepEqual(t.cmd('finish', { run: RUN }).lines, [`${RUN} done`]);
   assert.deepEqual([t.run.status, t.run.agents[0].status], ['done', 'done']);
 
   const c = make();
   c.start('a'); c.ask('a'); c.agent('a', 'start');
   fails('E_TYPE', () => c.cmd('cancel', { run: RUN }), { field: 'reason' });
-  assert.deepEqual(c.cmd('cancel', { run: RUN, reason: 'đổi ý' }).lines, [`${RUN} đã huỷ`]);
+  assert.deepEqual(c.cmd('cancel', { run: RUN, reason: 'đổi ý' }).lines, [`${RUN} cancelled`]);
   assert.deepEqual([c.run.status, c.step('a').status, c.step('a').reason, c.step('b').status, c.decision(1).status, c.run.agents[0].status],
     ['cancelled', 'failed', 'đổi ý', 'pending', 'void', 'lost']);
   assert.equal(c.events('cancel')[0].text, 'đổi ý');
@@ -438,10 +438,10 @@ test('only take changes the session', () => {
     assert.equal(t.run.session, 's-1', cmd);
   }
   const events = t.run.events.length;
-  assert.deepEqual(t.cmd('take', { run: RUN }, other).lines, [`${RUN} đã nhận`]);
+  assert.deepEqual(t.cmd('take', { run: RUN }, other).lines, [`${RUN} taken`]);
   assert.deepEqual([t.run.session, t.wrote, t.run.events.length], ['s-2', true, events]);
   assert.deepEqual([t.cmd('take', { run: RUN }, other).exit, t.wrote], [0, false]);
-  fails('E_USAGE', () => t.cmd('take', { run: RUN }), { what: 'wf take: thiếu CLAUDE_CODE_SESSION_ID' });
+  fails('E_USAGE', () => t.cmd('take', { run: RUN }), { what: 'wf take: missing CLAUDE_CODE_SESSION_ID' });
   assert.equal(t.run.session, 's-2');
   t.cmd('cancel', { run: RUN, reason: 'x' }, { session: 's-3' });
   assert.equal(t.run.session, 's-2');
@@ -533,8 +533,8 @@ test('proof: known kinds only, kept by plan, locked once the step ran', () => {
   fails('E_TYPE', () => make([step('a', [], { proof: 'log' })]));
   const t = make([step('a', [], { proof: ['image', 'log', 'log'] }), step('b', ['a'], { proof: ['log'] })]);
   assert.deepEqual(t.step('a').proof, ['log', 'image']);
-  assert.equal(t.start('a').lines.at(-1), 'cần: log lệnh (wf run), ảnh chụp (--file)');
-  fails('E_PROOF', () => t.done('a'), { missing: 'log lệnh (wf run), ảnh chụp (--file)' });
+  assert.equal(t.start('a').lines.at(-1), 'needs: a command log (wf run), a screenshot (--file)');
+  fails('E_PROOF', () => t.done('a'), { missing: 'a command log (wf run), a screenshot (--file)' });
   fails('E_LOCKED', () => t.plan([step('a', [], { proof: ['log'] }), step('b', ['a'])]));
   t.plan([step('a'), step('b', ['a'])]);
   assert.deepEqual(t.step('b').proof, ['log']);

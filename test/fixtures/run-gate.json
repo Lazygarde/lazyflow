@@ -100,7 +100,7 @@
     },
     {
       "id": "s5",
-      "title": "Theo dõi 30 phút",
+      "title": "Theo dõi 30 min",
       "deps": [
         "s4"
       ],
@@ -128,16 +128,16 @@
       "step": "s4",
       "try": 1,
       "kind": "gate",
-      "q": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "q": "Allow \"Đưa bản sửa lên prod\"?",
       "why": "Test đã qua, sửa đúng một hàm",
       "options": [
         {
-          "label": "Duyệt",
-          "effect": "Agent được làm bước này"
+          "label": "Approve",
+          "effect": "The agent may do this step"
         },
         {
-          "label": "Không",
-          "effect": "Agent phải sửa rồi xin lại"
+          "label": "Decline",
+          "effect": "The agent fixes it and asks again"
         }
       ],
       "rec": null,
@@ -154,16 +154,16 @@
       "step": "s4",
       "try": 1,
       "kind": "gate",
-      "q": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "q": "Allow \"Đưa bản sửa lên prod\"?",
       "why": "Đã thêm lệnh quay lại bản cũ, thử xong mất 40 giây",
       "options": [
         {
-          "label": "Duyệt",
-          "effect": "Agent được làm bước này"
+          "label": "Approve",
+          "effect": "The agent may do this step"
         },
         {
-          "label": "Không",
-          "effect": "Agent phải sửa rồi xin lại"
+          "label": "Decline",
+          "effect": "The agent fixes it and asks again"
         }
       ],
       "rec": null,
@@ -275,7 +275,7 @@
       "step": "s4",
       "try": 1,
       "actor": null,
-      "text": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "text": "Allow \"Đưa bản sửa lên prod\"?",
       "evidence": null,
       "decision": "r5p1-d1"
     },
@@ -297,7 +297,7 @@
       "step": "s4",
       "try": 1,
       "actor": null,
-      "text": "Cho làm \"Đưa bản sửa lên prod\"?",
+      "text": "Allow \"Đưa bản sửa lên prod\"?",
       "evidence": null,
       "decision": "r5p1-d2"
     }

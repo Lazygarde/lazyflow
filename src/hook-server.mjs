@@ -7,14 +7,14 @@ import {
 import { hideSecrets } from './secrets.mjs';
 
 const RULES = [
-  'Prompt có "wf brief": bạn là worker, chỉ làm brief đó, không wf new, không wf take.',
-  'Việc khác từ 3 bước (sửa, test, commit đều là bước): trước khi sửa file, đọc .claude/skills/wf/SKILL.md hoặc chạy wf guide, rồi wf new, làm đúng từng bước. Cổng và câu hỏi: chỉ chủ chốt, trên trang web.',
+  'A prompt with "wf brief": you are a worker, do only that brief, no wf new, no wf take.',
+  'Any other job of 3 steps or more (edit, test, commit are steps): before you edit a file, read .claude/skills/wf/SKILL.md or run wf guide, then wf new, and follow it step by step. Gates and questions: only the owner decides, on the page. Write all wf texts in English.',
 ];
-const RULE_MINE = 'Run chưa đóng, làm tiếp: wf status <run>.';
-const RULE_OTHER = 'Run cùng thư mục, của phiên khác: wf status <run>. Không phải worker và đúng việc này thì wf take <run>.';
-const ruleFlows = (flows) => `Dự án đã có flow: ${flows.join(', ')}. Việc cùng loại: wf flow <loại>, chỉnh theo việc này rồi wf new.`;
-const RULE_SYNC = 'Đối chiếu trước khi làm: điều mới khiến bước xong hoặc đang làm hết đúng thì wf retry bước sớm nhất bị ảnh hưởng; phải làm khác đi thì wf plan; không thì làm tiếp.';
-const RULE_DOWN = 'Làm tiếp việc cũ: xem run bằng wf status.';
+const RULE_MINE = 'Open runs, go on with them: wf status <run>.';
+const RULE_OTHER = 'Runs of other sessions in this folder: wf status <run>. If you are no worker and this is your job: wf take <run>.';
+const ruleFlows = (flows) => `Flows of this project: ${flows.join(', ')}. Same kind of job: wf flow <kind>, adapt it to this job, then wf new.`;
+const RULE_SYNC = 'Compare before you act: if the news makes a done or running step untrue, wf retry the earliest step it touches; if the work must go another way, wf plan; else go on.';
+const RULE_DOWN = 'Going on with an old job: find its run with wf status.';
 
 export const denyReply = (err) => ({
   hookSpecificOutput: {
@@ -82,13 +82,13 @@ function statusLine(run) {
 /** Steps the owner sent back and that are not done yet. */
 const reopenLines = (runs) => runs.flatMap((run) => run.steps
   .map((s) => [s, reopenReason(run, s)]).filter(([, reason]) => reason !== null)
-  .map(([s, reason]) => `Chủ mở lại ${refOf(run, s)} vì: ${reason}`));
+  .map(([s, reason]) => `The owner reopened ${refOf(run, s)}: ${reason}`));
 
 function answerLine(d) {
   const label = d.answer.option === null ? null : d.options[d.answer.option].label;
   const text = label === null
-    ? `${d.id} chủ trả lời: ${d.answer.note}`
-    : `${d.id} chủ chọn: ${label}${d.answer.note ? `, dặn: ${d.answer.note}` : ''}`;
+    ? `${d.id} the owner answered: ${d.answer.note}`
+    : `${d.id} the owner chose: ${label}${d.answer.note ? `, note: ${d.answer.note}` : ''}`;
   return `${text} (${d.q})`;
 }
 
@@ -148,7 +148,7 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
     const run = ref && runs.find((r) => r.id === ref.run);
     if (!run) {
       if (!mine.length) return;
-      const hint = refsOf(mine, isRunning)[0] ?? refsOf(mine, (s, d) => d.ready)[0] ?? `${mine[0].id}/<bước>`;
+      const hint = refsOf(mine, isRunning)[0] ?? refsOf(mine, (s, d) => d.ready)[0] ?? `${mine[0].id}/<step>`;
       throw new WfError('E_AGENT_REF', { ref: hint });
     }
     const step = run.steps.find((s) => s.id === ref.step);
@@ -203,7 +203,7 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
       const lines = mine.map((run) => {
         const { done, total } = progressOf(run);
         const running = refsOf([run], isRunning);
-        return `${run.id} ${done}/${total}${running.length ? `, đang làm ${running.join(', ')}` : ''}.`;
+        return `${run.id} ${done}/${total}${running.length ? `, running ${running.join(', ')}` : ''}.`;
       });
       return out(lines.length ? context('UserPromptSubmit', [`${lines.join(' ')} ${RULE_SYNC}`, ...reopenLines(mine)].join('\n')) : null);
     }
@@ -236,8 +236,8 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
     case 'SubagentStart': {
       if (!mine.length) return out();
       const running = refsOf(mine, isRunning);
-      const tail = running.length ? ` Đang chạy: ${running.join(', ')}.` : '';
-      return out(context('SubagentStart', `Xem việc: wf brief <ref ở đầu prompt>.${tail}`));
+      const tail = running.length ? ` Running: ${running.join(', ')}.` : '';
+      return out(context('SubagentStart', `See your task: wf brief <the ref at the top of the prompt>.${tail}`));
     }
     case 'SubagentStop': {
       if (!p.agent_id) return out();
@@ -256,12 +256,12 @@ export function handleHook({ mode, payload, pattern, step: gateName = null, acti
       const over = free.filter((run) => progressOf(run).done === run.steps.length).map((run) => `wf finish ${run.id}`);
       if (!running.length && !ready.length && !over.length) return out();
       const left = [
-        running.length ? `đang làm ${running.join(', ')}` : '',
-        ready.length ? `làm được ${ready.join(', ')}` : '',
-        over.length ? `hết bước nhưng chưa đóng, chạy ${over.join(', ')}` : '',
+        running.length ? `running ${running.join(', ')}` : '',
+        ready.length ? `ready ${ready.join(', ')}` : '',
+        over.length ? `no steps left but not closed, run ${over.join(', ')}` : '',
       ].filter(Boolean).join('; ');
       const again = reopenLines(free).map((line) => `\n${line}`).join('');
-      return out({ decision: 'block', reason: `Chưa xong: ${left}. Xong rồi thì wf done; chưa thì làm tiếp, hoặc wf fail, wf ask, wf cancel.${again}` });
+      return out({ decision: 'block', reason: `Not finished: ${left}. If it is done, wf done; if not, go on, or wf fail, wf ask, wf cancel.${again}` });
     }
     default:
       return out();

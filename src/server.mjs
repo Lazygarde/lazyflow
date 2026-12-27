@@ -164,11 +164,11 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
 
   const entryOf = (id) => {
     const entry = typeof id === 'string' ? store.get(id) : undefined;
-    if (!entry) throw new WfError('E_NO_RUN', { run: clip(id, 40) || '(trống)' });
+    if (!entry) throw new WfError('E_NO_RUN', { run: clip(id, 40) || '(empty)' });
     return entry;
   };
   const requestId = (id) => {
-    if (typeof id !== 'string' || !REQUEST_ID_RE.test(id)) throw new WfError('E_TYPE', { field: 'id', need: 'mã 8-64 ký tự A-Z a-z 0-9 _ -' });
+    if (typeof id !== 'string' || !REQUEST_ID_RE.test(id)) throw new WfError('E_TYPE', { field: 'id', need: '8-64 characters A-Z a-z 0-9 _ -' });
     return id;
   };
 
@@ -240,7 +240,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     const { action = null } = args;
     const change = !(action === null || (cmd === 'memo' && action === 'read'));
     const path = change ? await projectOfRun(entryOf(args.run)) : typeof cwd === 'string' && cwd ? await projectAt(cwd) : null;
-    if (path === null) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
+    if (path === null) throw new WfError('E_TYPE', { field: 'cwd', need: 'text' });
     return store.enqueue(async () => {
       const at = now();
       const old = projectFile(path);
@@ -253,11 +253,11 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
         [next, lines, data] = [project, [proposedLine(proposal)], { proposal: proposal.id }];
       } else if (action === 'read') {
         const { project, memo } = readMemo(old, args.memo, at);
-        [next, lines, data] = [project, [`${memo.title}: ${memo.text}`, `ghi lúc ${memo.at.slice(0, 10)}, run ${memo.run}`], { memo }];
+        [next, lines, data] = [project, [`${memo.title}: ${memo.text}`, `written ${memo.at.slice(0, 10)}, run ${memo.run}`], { memo }];
       } else if (action === 'add') {
         const { project, memo } = saveMemo(old, args, at);
-        [next, lines, data] = [project, [`đã nhớ ${memo.id} ${memo.title}`], { memo }];
-      } else if (action === 'drop') [next, lines] = [dropMemo(old, args.memo), [`đã bỏ ${args.memo}`]];
+        [next, lines, data] = [project, [`saved ${memo.id} ${memo.title}`], { memo }];
+      } else if (action === 'drop') [next, lines] = [dropMemo(old, args.memo), [`dropped ${args.memo}`]];
       else throw new WfError('E_CMD', { what: `memo ${clip(action, 20)}` });
       if (next !== old) await store.commitProject(next);
       return { ok: true, exit: 0, lines, data: { project: path, ...data } };
@@ -267,10 +267,10 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
   /** From the page only, like an answer. The project must be one that exists here. */
   async function actOnProject({ id, project, ...args }) {
     requestId(id);
-    nullOr(project, 'string', 'project', 'chữ');
+    nullOr(project, 'string', 'project', 'text');
     const known = store.project(projectId(project ?? '')) || store.flows(project).length > 0
       || (await Promise.all(store.all().map(projectOfRun))).includes(project);
-    if (!project || !known) throw new WfError('E_TYPE', { field: 'project', need: 'dự án đã có run' });
+    if (!project || !known) throw new WfError('E_TYPE', { field: 'project', need: 'a project with runs' });
     return store.enqueue(async () => {
       const next = ownerAct(projectFile(project), args, now());
       await store.commitProject(next);
@@ -290,7 +290,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
     requestId(id);
     const args = hideInArgs(given);
     if (PROJECT_COMMANDS.includes(cmd)) return projectCommand(cmd, args, cwd);
-    nullOr(session, 'string', 'session', 'chữ');
+    nullOr(session, 'string', 'session', 'text');
     const code = await codeFor(cmd, args, cwd);
     return store.enqueue(async () => {
       const old = store.replyOf(id);
@@ -352,7 +352,7 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
 
   function answer(decisionId, { id, option, note }) {
     requestId(id);
-    nullOr(note, 'string', 'ownerNote', 'chữ');
+    nullOr(note, 'string', 'ownerNote', 'text');
     return store.enqueue(async () => {
       const old = store.replyOf(id);
       if (old) return old;
@@ -443,10 +443,10 @@ export async function startServer({ home: homeInput, port: wanted, handleHook = 
   }
 
   async function hook({ mode, payload, pattern, step }) {
-    if (mode !== 'event' && mode !== 'guard') throw new WfError('E_TYPE', { field: 'mode', need: 'event hoặc guard' });
+    if (mode !== 'event' && mode !== 'guard') throw new WfError('E_TYPE', { field: 'mode', need: 'event or guard' });
     if (payload === null || typeof payload !== 'object') throw new WfError('E_TYPE', { field: 'payload', need: '{...}' });
-    nullOr(pattern, 'string', 'pattern', 'chữ');
-    nullOr(step, 'string', 'step', 'chữ');
+    nullOr(pattern, 'string', 'pattern', 'text');
+    nullOr(step, 'string', 'step', 'text');
     handleHook ??= (await import('./hook-server.mjs')).handleHook;
     const project = payload.hook_event_name === 'SessionStart' && typeof payload.cwd === 'string' && payload.cwd ? await projectOf(payload.cwd) : null;
     return store.enqueue(async () => {

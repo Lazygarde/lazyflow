@@ -103,7 +103,7 @@ test('a secret across a cut of a long log is not left in half', () => {
     for (let i = 0; i < text.length; i += size) log.add(text.slice(i, i + size));
     const out = log.text();
     assert.doesNotMatch(out, half);
-    assert.match(out, /\n\[đã cắt \d+ ký tự\]\n/);
+    assert.match(out, /\n\[cut \d+ characters\]\n/);
     assert.ok(out.length <= head + tail + 40);
   };
   for (const s of secrets) {
@@ -133,7 +133,7 @@ test('--file: text is hidden, other bytes are not touched', () => {
 });
 
 test('hiding stays quick on the largest file', { timeout: 60000 }, () => {
-  for (const part of ['x', 'eyJ', 'eyJaaaaaaaa.', 'token', 'token=', 'token: ', '--token ', '://', '://a:', '://a:b', 'curl ', 'curl -u ', 'cookie:', 'cookie: a', 'cookie:[', 'cookie: [a=', 'authorization: a ', 'authorization: a b"', '-', `${HEAD('')}\n`, `${HEAD('')}\n${an(64)}\n`, 'login a password ', '<a', '\\', '\\"', '"', 'token="\\', '[đã che]', 'sk-', 'Bearer ', ' ', '&a', '1', 'a_']) {
+  for (const part of ['x', 'eyJ', 'eyJaaaaaaaa.', 'token', 'token=', 'token: ', '--token ', '://', '://a:', '://a:b', 'curl ', 'curl -u ', 'cookie:', 'cookie: a', 'cookie:[', 'cookie: [a=', 'authorization: a ', 'authorization: a b"', '-', `${HEAD('')}\n`, `${HEAD('')}\n${an(64)}\n`, 'login a password ', '<a', '\\', '\\"', '"', 'token="\\', '[secret hidden]', 'sk-', 'Bearer ', ' ', '&a', '1', 'a_']) {
     const text = part.repeat(Math.ceil(FILE_MAX / Buffer.byteLength(part))).slice(0, FILE_MAX);
     const from = performance.now();
     hideSecrets(text);

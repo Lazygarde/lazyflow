@@ -4,41 +4,41 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EXIT, WfError, clip, flowKey, parseRef, sessionOf } from '../src/contract.mjs';
+import { EXIT, WfError, clip, flowKey, parseRef, plural, sessionOf } from '../src/contract.mjs';
 import { briefLines, connect, exitOf, fileLine, findServer, runningRef, settings, statusHead, statusLines, waitLines } from '../src/client.mjs';
 
 const { env, stdin, stdout, stderr } = process;
 const STOP_WAIT_MS = 5000;
 
-const USAGE = `wf: agent tự viết quy trình, làm đúng từng bước, chủ chốt trên trang web
+const USAGE = `wf: an agent writes its workflow and follows it step by step, the owner decides on the page
   wf new [-f file]                         JSON {goal, kind, flow, steps: [{id, title, deps, gate, accept, proof}]}
-  wf plan <run> --rev N [-f file]          JSON {steps}: cả danh sách mới
-  wf take <run>                            phiên này nhận làm tiếp run
+  wf plan <run> --rev N [-f file]          JSON {steps}: the full new list
+  wf take <run>                            this session goes on with the run
   wf start <ref> [--note T] [--as N]
-  wf run <ref> -- <lệnh>                   chạy lệnh, tự ghi output và mã thoát làm bằng chứng
+  wf run <ref> -- <command>                run it, record output and exit code as evidence
   wf note <ref> "T" [--as N] [--file F]...
-  wf done <ref> --note T --evidence T [--file F]...   ảnh, log làm bằng chứng
+  wf done <ref> --note T --evidence T [--file F]...   pictures, logs as evidence
   wf fail <ref> --reason T
   wf skip <ref> --reason T
   wf retry <ref> [--reason T]
   wf agent <ref> start|done|fail --as N
   wf agent <ref> doing "T" --as N
   wf ask <ref> [-f file]                   JSON {q, why, options: [{label, effect}], rec}
-  wf wait <quyết định> [--max giây]
+  wf wait <decision> [--max seconds]
   wf status [run]
-  wf brief <ref> [--as N]                  việc của một worker và cách báo
-  wf finish <run> [--keep | --no-flow T]   giữ nguyên flow, hoặc không lưu
-  wf flow [loại]                           flow của dự án này
-  wf flow save <run> [-f file]             JSON {why, steps, base}: lưu flow cho lần sau
-  wf rule                                  luật của dự án này, chủ đã duyệt
-  wf rule add <run> "T" --why T            đề xuất luật; change <run> <id> "T" và drop <run> <id> cũng vậy
-  wf memo [id]                             ghi nhớ của các phiên trước
-  wf memo add <run> "tên" "T"              ghi cho phiên sau; trùng tên thì thay. Bỏ: wf memo drop <run> <id>
+  wf brief <ref> [--as N]                  the task of a worker and how to report
+  wf finish <run> [--keep | --no-flow T]   keep the flow as it is, or save none
+  wf flow [kind]                           flows of this project
+  wf flow save <run> [-f file]             JSON {why, steps, base}: save the flow for next time
+  wf rule                                  rules of this project, approved by the owner
+  wf rule add <run> "T" --why T            propose a rule; also change <run> <id> "T" and drop <run> <id>
+  wf memo [id]                             memos of earlier sessions
+  wf memo add <run> "title" "T"            for later sessions; same title replaces. Drop: wf memo drop <run> <id>
   wf cancel <run> --reason T
   wf ui [run] | wf serve | wf stop | wf guide
   wf install|uninstall [--agent claude|antigravity] [--project dir] [--yes]
-ref = run/bước.lần, ví dụ r7k2/s3.2. Thêm --json để in JSON gốc.
-Thoát: 0 xong, 2 sai luật hoặc sai cách gọi, 3 chờ chủ, 4 lỗi server.
+ref = run/step.try, for example r7k2/s3.2. Add --json for the raw JSON.
+Exit: 0 done, 2 against a rule or wrong call, 3 waiting for the owner, 4 server error.
 `;
 
 // pos: [min, max] positional words. opts: option -> true when required. flags: options without a value.
@@ -96,15 +96,15 @@ function parseCall([name, ...words]) {
     else if (long && Object.hasOwn(known, long)) call.opts[long] = inline;
     else if (Object.hasOwn(known, word) || many.includes(word)) {
       i += 1;
-      if (i >= words.length) throw usage(`wf ${name}: ${word} thiếu giá trị`);
+      if (i >= words.length) throw usage(`wf ${name}: ${word} needs a value`);
       if (many.includes(word)) call.files.push(words[i]); else call.opts[word] = words[i];
     } else if (/^--?[a-z][a-z-]*$/.test(word)) throw usage(`wf ${name} ${word}`);
     else call.pos.push(word);
   }
-  if (call.pos.length < min) throw usage(`wf ${name}: thiếu tham số`);
-  if (call.pos.length > max) throw usage(`wf ${name}: thừa "${clip(call.pos[max], 40)}"`);
+  if (call.pos.length < min) throw usage(`wf ${name}: missing argument`);
+  if (call.pos.length > max) throw usage(`wf ${name}: unexpected "${clip(call.pos[max], 40)}"`);
   for (const [option, required] of Object.entries(known)) {
-    if (required && call.opts[option] === undefined) throw usage(`wf ${name}: thiếu ${option}`);
+    if (required && call.opts[option] === undefined) throw usage(`wf ${name}: missing ${option}`);
   }
   return call;
 }
@@ -112,9 +112,9 @@ function parseCall([name, ...words]) {
 async function readJson({ name, opts }) {
   let text;
   if (opts['-f'] !== undefined) {
-    try { text = readFileSync(opts['-f'], 'utf8'); } catch { throw usage(`wf ${name}: không đọc được ${opts['-f']}`); }
+    try { text = readFileSync(opts['-f'], 'utf8'); } catch { throw usage(`wf ${name}: cannot read ${opts['-f']}`); }
   } else {
-    if (stdin.isTTY) throw usage(`wf ${name}: thiếu JSON, đưa qua stdin hoặc -f file`);
+    if (stdin.isTTY) throw usage(`wf ${name}: missing JSON, give it on stdin or with -f file`);
     const chunks = [];
     for await (const chunk of stdin) chunks.push(chunk);
     text = Buffer.concat(chunks).toString('utf8');
@@ -151,7 +151,7 @@ const COMMAND_ARGS = {
   },
   ask: async (call) => { const { q, why, options, rec } = await readJson(call); return { ref: call.pos[0], q, why, options, rec }; },
   finish: ({ pos: [run], opts }) => {
-    if (opts['--keep'] && opts['--no-flow'] !== undefined) throw usage('wf finish: --keep hoặc --no-flow');
+    if (opts['--keep'] && opts['--no-flow'] !== undefined) throw usage('wf finish: --keep or --no-flow');
     return { run, keep: opts['--keep'], noFlow: opts['--no-flow'] };
   },
   flow: async (call) => { const { why, steps, base } = await readJson(call); return { run: call.pos[1], why, steps, base }; },
@@ -207,7 +207,7 @@ const LOCAL = {
       const exit = show(call, await client.get(runPath(r.id)), statusLines);
       if (exit !== EXIT.ok) return exit;
     }
-    if (!mine.length) print(active.length ? active.map(statusHead) : ['chưa có run nào']);
+    if (!mine.length) print(active.length ? active.map(statusHead) : ['no runs yet']);
     return EXIT.ok;
   },
   async brief(call) {
@@ -220,7 +220,7 @@ const LOCAL = {
     return show(call, reply, () => lines);
   },
   async run(call) {
-    if (!call.words?.length) throw usage('wf run: thiếu lệnh, viết wf run <ref> -- <lệnh>');
+    if (!call.words?.length) throw usage('wf run: missing command, write wf run <ref> -- <command>');
     const client = await connect(env);
     const { run } = parseRef(call.pos[0]);
     const reply = await client.get(runPath(run));
@@ -240,7 +240,7 @@ const LOCAL = {
     const { currentOf, flowLines, flowName } = await import('../src/flows.mjs');
     if (kind === undefined) {
       return show(call, reply, () => (flows.length
-        ? flows.map((f) => `${flowName(f)}, ${currentOf(f).steps.length} bước: ${currentOf(f).why}`) : ['chưa có flow nào']));
+        ? flows.map((f) => `${flowName(f)}, ${plural(currentOf(f).steps.length, 'step')}: ${currentOf(f).why}`) : ['no flows yet']));
     }
     const flow = flows.find((f) => flowKey(f.kind) === flowKey(kind));
     if (!flow && reply.status === 200) throw new WfError('E_NO_FLOW', { kind: clip(kind, 40) });
@@ -275,11 +275,11 @@ const LOCAL = {
   async stop() {
     const config = settings(env);
     const health = await findServer(config);
-    if (!health) { print(['server không chạy']); return EXIT.ok; }
+    if (!health) { print(['the server is not running']); return EXIT.ok; }
     if (!Number.isInteger(health.pid) || health.pid < 2) throw new WfError('E_PORT', { port: config.port });
     try { process.kill(health.pid, 'SIGTERM'); } catch (err) { if (err.code !== 'ESRCH') throw err; }
     for (const until = Date.now() + STOP_WAIT_MS; Date.now() < until; await sleep(50)) {
-      if ((await findServer(config))?.pid !== health.pid) { print(['đã tắt server']); return EXIT.ok; }
+      if ((await findServer(config))?.pid !== health.pid) { print(['server stopped']); return EXIT.ok; }
     }
     throw new WfError('E_INTERNAL', { log: config.log });
   },

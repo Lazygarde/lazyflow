@@ -2,12 +2,12 @@
 // entry = the stored form: { v, run, meta: { requests, gateIds, removedIds, delivered } }.
 import {
   AGENT_ACTIONS, COMMANDS, COUNTS, DIFF_SOURCE, ENV, EVENTS_MAX, EXIT, FILES_MAX, FILE_SOURCES, GATE_RE, LIMITS, MAX_FREE_TRIES, PERMIT_KINDS, PERMIT_OPTIONS,
-  PERMIT_WHY, PROOF_KINDS, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, filesOf, formatRef, hasRoom, parseRef, permitQuestion,
+  PERMIT_WHY, PROOF_KINDS, PROTOCOL, STEP_ID_RE, WfError, checkText, clip, deriveSteps, filesOf, formatRef, hasRoom, parseRef, plural, permitQuestion,
   proofGap, reopenReason,
 } from './contract.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const show = (v) => clip(typeof v === 'string' ? v : JSON.stringify(v), 40) || '(trống)';
+const show = (v) => clip(typeof v === 'string' ? v : JSON.stringify(v), 40) || '(empty)';
 const isClosed = (s) => s.status === 'done' || s.status === 'skipped';
 const isPermit = (d) => PERMIT_KINDS.includes(d.kind);
 const isApproved = (d) => isPermit(d) && d.status === 'answered' && d.answer.option === 0;
@@ -23,7 +23,7 @@ export const readyRefs = (run) => {
 // ---- input ----
 
 function checkCount(field, list, { min, max }) {
-  if (!Array.isArray(list)) throw new WfError('E_TYPE', { field, need: 'danh sách' });
+  if (!Array.isArray(list)) throw new WfError('E_TYPE', { field, need: 'a list' });
   if (list.length < min || list.length > max) throw new WfError('E_COUNT', { field, length: list.length, min, max });
 }
 
@@ -85,11 +85,11 @@ export function parseSteps(input, texts, gateIds = []) {
   const steps = input.map((s, i) => {
     const deps = s.deps ?? [];
     if (!Array.isArray(deps) || deps.some((d) => typeof d !== 'string')) {
-      throw new WfError('E_TYPE', { field: 'deps', need: 'danh sách id', at: s.id });
+      throw new WfError('E_TYPE', { field: 'deps', need: 'a list of ids', at: s.id });
     }
-    if (s.gate != null && typeof s.gate !== 'boolean') throw new WfError('E_TYPE', { field: 'gate', need: 'true hoặc false', at: s.id });
+    if (s.gate != null && typeof s.gate !== 'boolean') throw new WfError('E_TYPE', { field: 'gate', need: 'true or false', at: s.id });
     if (s.proof != null && !(Array.isArray(s.proof) && s.proof.every((kind) => PROOF_KINDS.includes(kind)))) {
-      throw new WfError('E_TYPE', { field: 'proof', need: `danh sách ${PROOF_KINDS.join(', ')}`, at: s.id });
+      throw new WfError('E_TYPE', { field: 'proof', need: `a list of ${PROOF_KINDS.join(', ')}`, at: s.id });
     }
     const gate = s.gate === true || GATE_RE.test(titles[i]) || gateIds.includes(s.id);
     return { id: s.id, title: titles[i], deps: [...new Set(deps)], gate, accept: accepts[i], proof: PROOF_KINDS.filter((kind) => s.proof?.includes(kind)) };
@@ -183,7 +183,7 @@ function permit({ run, meta, now, codeState }, step, kind, text) {
   }
   return {
     exit: EXIT.waiting, wrote, data: { ref: refOf(run, step), decision: decision.id },
-    lines: [`chờ chủ chốt ${decision.id}: ${decision.q}`, `chạy: wf wait ${decision.id}, được duyệt thì chạy lại lệnh vừa rồi`],
+    lines: [`waiting for the owner: ${decision.id}: ${decision.q}`, `run: wf wait ${decision.id}, once approved run the same command again`],
   };
 }
 
@@ -223,11 +223,11 @@ function startCard(run, now, step, { name, kind = 'cli', toolUseId = null }) {
 
 const planLines = (run, ready) => {
   const gates = run.steps.filter((s) => s.gate).map((s) => s.id);
-  return [`${run.id} rev ${run.rev}, ${run.steps.length} bước`, gates.length && `cổng duyệt: ${gates.join(', ')}`, readyLine(ready)].filter(Boolean);
+  return [`${run.id} rev ${run.rev}, ${plural(run.steps.length, 'step')}`, gates.length && `gates: ${gates.join(', ')}`, readyLine(ready)].filter(Boolean);
 };
-const readyLine = (ready) => (ready.length ? `làm được: ${ready.join(', ')}` : null);
+const readyLine = (ready) => (ready.length ? `ready: ${ready.join(', ')}` : null);
 /** Last line of `done` and `skip`. */
-const nextLine = (run, ready) => (run.steps.every(isClosed) ? `hết bước: wf finish ${run.id}` : readyLine(ready));
+const nextLine = (run, ready) => (run.steps.every(isClosed) ? `no steps left: wf finish ${run.id}` : readyLine(ready));
 const reply = (lines, data = {}) => ({ exit: EXIT.ok, wrote: true, lines: lines.filter(Boolean), data });
 
 /** Step of `args.ref`, with a current try. */
@@ -247,7 +247,7 @@ const HANDLERS = {
   plan(ctx, args) {
     const { run, meta, now } = ctx;
     const steps = inheritProof(parseSteps(args.steps, textCollector(), meta.gateIds), args.steps, run.steps);
-    if (!Number.isInteger(args.rev)) throw new WfError('E_TYPE', { field: 'rev', need: 'số' });
+    if (!Number.isInteger(args.rev)) throw new WfError('E_TYPE', { field: 'rev', need: 'a number' });
     if (args.rev !== run.rev) throw new WfError('E_REV', { run: run.id, rev: run.rev });
     const input = new Map(steps.map((s) => [s.id, s]));
     const same = (a, b) => a.title === b.title && a.gate === b.gate && a.accept === b.accept && a.proof.join() === b.proof.join()
@@ -278,10 +278,10 @@ const HANDLERS = {
   },
 
   take({ run, session }) {
-    if (session === null) throw new WfError('E_USAGE', { what: `wf take: thiếu ${ENV.session}` });
+    if (session === null) throw new WfError('E_USAGE', { what: `wf take: missing ${ENV.session}` });
     const wrote = run.session !== session;
     run.session = session;
-    return { ...reply([`${run.id} đã nhận`]), wrote };
+    return { ...reply([`${run.id} taken`]), wrote };
   },
 
   start(ctx, args) {
@@ -299,8 +299,8 @@ const HANDLERS = {
     const ref = refOf(run, step);
     const again = reopenReason(run, step);
     return reply([
-      `${ref} bắt đầu: ${step.title}`, step.accept && `đạt khi: ${step.accept}`,
-      step.proof.length && `cần: ${proofGap(run, step)}`, again && `chủ mở lại vì: ${again}`,
+      `${ref} started: ${step.title}`, step.accept && `done when: ${step.accept}`,
+      step.proof.length && `needs: ${proofGap(run, step)}`, again && `the owner reopened it: ${again}`,
     ], { ref });
   },
 
@@ -312,7 +312,7 @@ const HANDLERS = {
     Object.assign(step, { note: checkText('note', args.note), updatedAt: now });
     addEvent(run, now, 'note', step, { text: step.note, actor });
     const ref = refOf(run, step);
-    return reply([`${ref} đã ghi`], { ref });
+    return reply([`${ref} noted`], { ref });
   },
 
   done(ctx, args) {
@@ -329,7 +329,7 @@ const HANDLERS = {
     Object.assign(step, { status: 'done', note, evidence, endedAt: now, updatedAt: now });
     addEvent(run, now, 'done', step, { text: note, evidence });
     const ready = readyRefs(run);
-    return reply([`${ref} xong`, nextLine(run, ready)], { ref, ready });
+    return reply([`${ref} done`, nextLine(run, ready)], { ref, ready });
   },
 
   fail(ctx, args) {
@@ -340,7 +340,7 @@ const HANDLERS = {
     voidOpen(run, now, step.id);
     addEvent(run, now, 'fail', step, { text: step.reason });
     const ref = refOf(run, step);
-    return reply([`${ref} lỗi: wf retry, wf skip hoặc wf ask`], { ref });
+    return reply([`${ref} failed: wf retry, wf skip or wf ask`], { ref });
   },
 
   skip(ctx, args) {
@@ -356,7 +356,7 @@ const HANDLERS = {
     addEvent(run, now, 'skip', step, { text: reason });
     const ref = refOf(run, step);
     const ready = readyRefs(run);
-    return reply([`${ref} bỏ qua`, nextLine(run, ready)], { ref, ready });
+    return reply([`${ref} skipped`, nextLine(run, ready)], { ref, ready });
   },
 
   retry(ctx, args) {
@@ -373,7 +373,7 @@ const HANDLERS = {
     for (const s of after) resetStep(run, now, s, false, null);
     const ref = refOf(run, step);
     const ready = readyRefs(run);
-    return reply([`${ref} làm lại`, readyLine(ready)], { ref, ready });
+    return reply([`${ref} again`, readyLine(ready)], { ref, ready });
   },
 
   agent(ctx, args) {
@@ -409,7 +409,7 @@ const HANDLERS = {
     const rec = args.rec ?? null;
     if (rec !== null) checkOption('rec', rec, options);
     const decision = openDecision(run, now, step, { kind: 'ask', q, why, options, rec });
-    return reply([`đã hỏi ${decision.id}`, `chạy: wf wait ${decision.id}`], { ref: refOf(run, step), decision: decision.id });
+    return reply([`asked ${decision.id}`, `run: wf wait ${decision.id}`], { ref: refOf(run, step), decision: decision.id });
   },
 
   finish({ run, now, finishFlow }, args) {
@@ -421,7 +421,7 @@ const HANDLERS = {
     run.status = 'done';
     closeCards(run, now, 'done');
     addEvent(run, now, 'finish', null);
-    return reply([`${run.id} xong`]);
+    return reply([`${run.id} done`]);
   },
 
   cancel({ run, now }, args) {
@@ -431,7 +431,7 @@ const HANDLERS = {
     voidDecisions(run, now, (d) => d.status === 'open');
     closeCards(run, now, 'lost');
     addEvent(run, now, 'cancel', null, { text: reason });
-    return reply([`${run.id} đã huỷ`]);
+    return reply([`${run.id} cancelled`]);
   },
 };
 
@@ -452,13 +452,13 @@ export function runIdOf(cmd, args) {
   if (!isObject(args)) throw new WfError('E_TYPE', { field: 'args', need: '{...}' });
   if (cmd === 'new') return null;
   if (!['plan', 'take', 'finish', 'cancel', 'flow'].includes(cmd)) return parseRef(args.ref).run;
-  if (typeof args.run !== 'string') throw new WfError('E_TYPE', { field: 'run', need: 'chữ' });
+  if (typeof args.run !== 'string') throw new WfError('E_TYPE', { field: 'run', need: 'text' });
   return args.run;
 }
 
 /** `wf new`. ctx: {now, session, cwd, url, flow, codeState, project}; flow = {link, version} of pickFlow, project = lines of projectLines. Returns {entry, body}. */
 export function createRun(id, args, { now, session = null, cwd, url, flow = null, codeState = null, project = [] }) {
-  if (typeof cwd !== 'string' || !cwd) throw new WfError('E_TYPE', { field: 'cwd', need: 'chữ' });
+  if (typeof cwd !== 'string' || !cwd) throw new WfError('E_TYPE', { field: 'cwd', need: 'text' });
   checkCount('steps', args.steps, COUNTS.steps);
   const texts = textCollector();
   const goal = texts.text('goal', args.goal);
@@ -474,7 +474,7 @@ export function createRun(id, args, { now, session = null, cwd, url, flow = null
   addEvent(run, now, 'new', null, { text: goal });
   finalize(entry, now);
   const ready = readyRefs(run);
-  return { entry, body: body(run, reply([...planLines(run, ready), run.flow?.base && `theo flow ${kind} v${run.flow.base}`, `xem: ${url}/?run=${id}`, ...project], { rev: 1, ready })) };
+  return { entry, body: body(run, reply([...planLines(run, ready), run.flow?.base && `from flow ${kind} v${run.flow.base}`, `see: ${url}/?run=${id}`, ...project], { rev: 1, ready })) };
 }
 
 /** Every command except `new`. ctx: {now, session, codeState, finishFlow}; only `take` uses the session, only a new gate the codeState, only `finish` the finishFlow. Returns {entry, body, wrote}; entry is the old one when nothing was written. */
@@ -495,8 +495,8 @@ export function addFile(entry, { ref: text, source, name, mtime = null, cmd = nu
   const step = target({ run }, { ref: text });
   need(run, step, 'running');
   if (!FILE_SOURCES.includes(source)) throw new WfError('E_TYPE', { field: 'source', need: FILE_SOURCES.join(', ') });
-  if (source === 'run' && (!Number.isInteger(exit) || !Number.isInteger(ms) || !cmd)) throw new WfError('E_TYPE', { field: 'exit', need: 'số' });
-  if (mtime !== null && Number.isNaN(Date.parse(mtime))) throw new WfError('E_TYPE', { field: 'mtime', need: 'giờ ISO' });
+  if (source === 'run' && (!Number.isInteger(exit) || !Number.isInteger(ms) || !cmd)) throw new WfError('E_TYPE', { field: 'exit', need: 'a number' });
+  if (mtime !== null && Number.isNaN(Date.parse(mtime))) throw new WfError('E_TYPE', { field: 'mtime', need: 'an ISO time' });
   const same = filesOf(run, step).find((f) => f.sha === sha && f.source === source && f.cmd === (cmd && clip(cmd, 200)) && f.ms === ms);
   if (same) return { entry, file: same, wrote: false };
   if (!hasRoom(run, step, { source, type })) throw new WfError('E_FILES', { ref: refOf(run, step), max: FILES_MAX });
@@ -528,8 +528,8 @@ export function linkFlow(entry, { id, project, version, name }, now) {
   const { run } = draft;
   run.flow = { base: null, ...run.flow, id, project, saved: version.n, verdict: 'saved', why: version.why };
   finalize(draft, now);
-  const next = run.status === 'active' ? `đóng run: wf finish ${run.id}` : null;
-  return { entry: draft, body: body(run, reply([`đã lưu flow ${name}: ${version.why}`, next], { flow: id, n: version.n })) };
+  const next = run.status === 'active' ? `close the run: wf finish ${run.id}` : null;
+  return { entry: draft, body: body(run, reply([`saved flow ${name}: ${version.why}`, next], { flow: id, n: version.n })) };
 }
 
 /** `wf flow save` needs the whole job behind it: an active run with every step closed, or a finished one. */
@@ -554,13 +554,13 @@ export function staleGate(entry, id, files, now) {
   const { run, meta } = draft;
   const decision = run.decisions.find((d) => d.id === id);
   const step = stepOf(run, decision.step);
-  const rest = files.length > 1 ? ` và ${files.length - 1} file khác` : '';
+  const rest = files.length > 1 ? ` and ${files.length - 1} more` : '';
   const what = `${clip(files[0], LIMITS.reason - 20 - rest.length)}${rest}`;
   Object.assign(decision, { status: 'void' });
   step.updatedAt = now;
   delete meta.gateStates[id];
   meta.stale = { ...meta.stale, [id]: what };
-  addEvent(run, now, 'stale', step, { text: `Code đã đổi: ${what}`, decision: id });
+  addEvent(run, now, 'stale', step, { text: `The code changed: ${what}`, decision: id });
   return { entry: finalize(draft, now), error: new WfError('E_STALE', { ref: refOf(run, step), what }) };
 }
 

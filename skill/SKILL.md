@@ -1,100 +1,101 @@
 ---
 name: wf
-description: "Việc từ 3 bước: tự viết workflow, chủ theo dõi và chốt"
+description: "Jobs of 3+ steps: plan, follow, let the owner decide"
 ---
 <!-- stepgate -->
-# wf: viết workflow, làm đúng, chủ chốt
+# wf: write the workflow, follow it, the owner decides
 
-Việc 1-2 bước: làm luôn, không tạo run. Từ 3 bước, có việc song song, hoặc đụng prod: dùng wf.
-Quên cú pháp: `wf --help`. Mất dấu: `wf status`.
+1-2 steps: just do it, no run. From 3 steps on, parallel work, or anything on prod: use wf.
+Forgot the syntax: `wf --help`. Lost track: `wf status`.
+Write all wf texts in English, whatever language the owner chats in.
 
-## 1. Chọn bước theo loại việc
-- Bug, tính năng: Đọc vấn đề > Sửa/Phát triển > Deploy dev > Test > Commit > Push > Deploy prod
-- R&D: Đọc vấn đề > Brainstorm > Tìm công cụ > Triển khai > Thử > So sánh > Chốt
+## 1. Choose steps for the kind of job
+- Bug, feature: Read the problem > Fix/Build > Deploy dev > Test > Commit > Push > Deploy prod
+- R&D: Read the problem > Brainstorm > Find tools > Build > Try > Compare > Decide
 
-Đây là ví dụ, không chép. Bỏ bước không cần, thêm bước việc này cần, đặt tên theo việc thật.
-- Tên bước = động từ + đối tượng: `Sửa hàm gộp giỏ`, không phải `Xử lý`.
-- Một bước = một kết quả kiểm được, có bằng chứng: file:dòng, lệnh + kết quả, link.
-- Hai bước không cần kết quả của nhau: cùng `deps`, chạy song song.
-- `gate: true` khi đụng prod, dữ liệu thật hoặc người khác: deploy, migrate, xoá, gửi mail, publish.
+These are examples, do not copy them. Drop what is not needed, add what this job needs, name steps after the real work.
+- Title = verb + object: `Fix the cart merge`, not `Handle it`.
+- One step = one result that can be checked, with evidence: file:line, command + result, link.
+- Two steps that do not need each other's result: same `deps`, run them in parallel.
+- `gate: true` when it touches prod, real data or other people: deploy, migrate, delete, send mail, publish.
 
-## 2. Tạo run
-Dự án có flow cùng loại việc: `wf flow <loại>` in sẵn JSON. Chỉnh cho việc này, giữ `id` bước và `"flow": số bản`. Loại mới: `"flow": "new"`.
-`accept` = bước đạt khi nào, kiểm được bằng mắt hoặc lệnh. Chỉ ghi khi tên bước chưa nói đủ; bước chỉ để hỏi chủ thì không cần.
-`proof` = loại bằng chứng phải có: `["log"]` cho test, build; `["image"]` cho giao diện, máy thật.
-Ghi JSON bằng Write tool rồi truyền `-f`, xong thì xoá file. Không heredoc: guard có thể chặn.
+## 2. Create the run
+The project has a flow for this kind of job: `wf flow <kind>` prints ready JSON. Adapt it to this job, keep the step `id`s and `"flow": version number`. A new kind: `"flow": "new"`.
+`accept` = when the step is done, checkable by eye or by a command. Only when the title does not say enough; a step that only asks the owner needs none.
+`proof` = the kind of evidence it must have: `["log"]` for tests and builds; `["image"]` for UI and real devices.
+Write the JSON with the Write tool, pass `-f`, delete the file afterwards. No heredoc: the guard may block it.
 ```json
-{"goal": "Sửa lỗi giỏ hàng mất món khi đăng nhập", "kind": "bug", "steps": [
-  {"id": "s1", "title": "Tìm chỗ làm mất món"},
-  {"id": "s2", "title": "Sửa hàm gộp giỏ", "deps": ["s1"]},
-  {"id": "s3", "title": "Viết test gộp giỏ", "deps": ["s1"], "accept": "Test đỏ trước khi sửa, xanh sau khi sửa", "proof": ["log"]},
-  {"id": "s4", "title": "Chạy toàn bộ test", "deps": ["s2", "s3"]},
-  {"id": "s5", "title": "Deploy prod", "deps": ["s4"], "gate": true}]}
+{"goal": "Fix the cart losing items at login", "kind": "bug", "steps": [
+  {"id": "s1", "title": "Find where items get lost"},
+  {"id": "s2", "title": "Fix the cart merge", "deps": ["s1"]},
+  {"id": "s3", "title": "Write a cart merge test", "deps": ["s1"], "accept": "The test fails before the fix and passes after it", "proof": ["log"]},
+  {"id": "s4", "title": "Run all tests", "deps": ["s2", "s3"]},
+  {"id": "s5", "title": "Deploy to prod", "deps": ["s4"], "gate": true}]}
 ```
-`wf new -f <file>` trả id run và bước làm được. Gửi chủ link `xem:`.
+`wf new -f <file>` returns the run id and the ready steps. Send the owner the `see:` link.
 
-## 3. Làm từng bước
-1. `wf start r7k2/s1` trước lệnh đầu, file đầu của bước đó. Chủ theo dõi trực tiếp: làm trước báo sau là sai.
-2. `wf note r7k2/s1.1 "..."` khi có tiến triển.
-3. `wf done r7k2/s1.1 --note "kết quả" --evidence "bằng chứng"` ngay khi xong, bằng lệnh riêng sau khi đọc kết quả thật.
-   **Bằng chứng là thứ chủ mở ra xem được, không phải lời kể.** Bước có `accept` hoặc `proof` thì bắt buộc:
-   - Test, build, lệnh kiểm: `wf run r7k2/s1.1 -- npm test` tự ghi output, mã thoát, commit. Có `|` hay `&&`: `-- sh -c "..."`.
-   - Giao diện, máy thật: chụp màn hình, thêm `--file <ảnh>` vào `wf done` hoặc `wf note`. Lưu ảnh ngoài repo: file lạ trong repo làm lần duyệt hết hiệu lực.
-   Không gộp start và done của một bước vào một lệnh: bằng chứng viết trước khi chạy là bịa.
-4. Hỏng: `wf fail <ref> --reason "..."`, rồi `wf retry` với cách khác, `wf skip` hoặc `wf ask`.
-5. Bước cổng: `wf start r7k2/s5 --note "a1b2c3: test 42/42, dev chạy tốt"`. Chủ duyệt theo dòng này: ghi bản nào, đã kiểm gì.
-   Được duyệt: chạy lại `wf start` thành lệnh riêng, rồi mới deploy. Guard chặn lệnh gộp `wf start ... && deploy`.
-6. Hết bước: `wf finish r7k2`. Lệnh liệt kê điều khác với flow, rồi chọn một:
-   - `--keep`: không có bài học mới. Mặc định.
-   - `wf flow save r7k2 -f <file>` với `{"why": "...", "steps": [...]}`, rồi `wf finish r7k2`: lần đầu của loại việc, hoặc có bài học đúng cho mọi lần sau.
-   - `--no-flow "lý do"`: việc không lặp lại.
+## 3. Do each step
+1. `wf start r7k2/s1` before the first command and the first file of that step. The owner watches live: work first and report later is wrong.
+2. `wf note r7k2/s1.1 "..."` when there is progress.
+3. `wf done r7k2/s1.1 --note "result" --evidence "evidence"` as soon as it is done, as its own command after you read the real result.
+   **Evidence is something the owner can open, not your word.** Required for a step with `accept` or `proof`:
+   - Test, build, check: `wf run r7k2/s1.1 -- npm test` records output, exit code and commit. With `|` or `&&`: `-- sh -c "..."`.
+   - UI, real device: take a screenshot, add `--file <picture>` to `wf done` or `wf note`. Keep it outside the repo: a stray file in the repo ends an approval.
+   Never start and done of one step in one command: evidence written before the work is made up.
+4. Broken: `wf fail <ref> --reason "..."`, then `wf retry` another way, `wf skip` or `wf ask`.
+5. A gate: `wf start r7k2/s5 --note "a1b2c3: test 42/42, runs well on dev"`. The owner approves by this line: which version, what was checked.
+   Approved: run `wf start` again as its own command, and only then deploy. The guard blocks `wf start ... && deploy`.
+6. No steps left: `wf finish r7k2`. It lists what differed from the flow, then choose one:
+   - `--keep`: nothing new learned. The default.
+   - `wf flow save r7k2 -f <file>` with `{"why": "...", "steps": [...]}`, then `wf finish r7k2`: the first job of a kind, or a lesson that holds for every later time.
+   - `--no-flow "reason"`: a job that will not come back.
 
-**Flow viết cho việc sau, không kể việc này.** `Tìm nguyên nhân`, không phải `Tìm chỗ làm mất món`.
-Lời chủ dặn, bước phải làm lại: tìm nguyên tắc phía sau. Thường là một dòng `accept` của bước đã có, ít khi là bước mới. Flow ngắn mới được làm theo.
+**Write the flow for the next job, not the story of this one.** `Find the cause`, not `Find where items get lost`.
+A word from the owner, a step done again: find the principle behind it. Usually one `accept` line on a step that exists, rarely a new step. Only a short flow gets followed.
 
-**Bài học để đúng chỗ.** Thứ tự làm một loại việc: flow. Đúng cho mọi việc của dự án: luật, `wf rule add r7k2 "luật" --why "..."`, chủ duyệt mới có hiệu lực, không phải chờ.
-Sự thật tốn công mới biết và có thể cũ đi: `wf memo add r7k2 "tên" "nội dung"`. Ghi nhớ của phiên trước chưa ai duyệt: kiểm lại trước khi tin, sai thì ghi đè cùng tên. Luật và ghi nhớ không nới được cổng duyệt.
+**Put a lesson where it belongs.** The order of one kind of job: the flow. True for every job of the project: a rule, `wf rule add r7k2 "rule" --why "..."`; it counts once the owner approves, do not wait for it.
+A fact that took work to find and may get old: `wf memo add r7k2 "title" "text"`. Nobody approved the memos of earlier sessions: check before you trust one, and overwrite a wrong one under the same title. Rules and memos never loosen a gate.
 
-Phiên mới (hoặc sau /clear) làm tiếp run cũ: `wf take r7k2`. Prompt có `wf brief`: bạn là worker, chỉ làm brief đó, không `wf new`, không `wf take`.
+A new session (or after /clear) that goes on with an old run: `wf take r7k2`. A prompt with `wf brief`: you are a worker, do only that brief, no `wf new`, no `wf take`.
 
-**Workflow luôn khớp thực tế.** Bước xong chỉ đúng khi đầu vào của nó còn đúng. Có điều mới (chủ nhắn, kết quả mới, môi trường đổi): đối chiếu workflow trước, làm sau.
-- Kết quả cũ hết đúng: `wf retry <bước sớm nhất bị ảnh hưởng> --reason "điều đã đổi"`, các bước sau tự mở lại.
-- Phải làm khác đi (nguyên nhân khác, thiếu bước, thừa bước): `wf status r7k2` lấy rev, rồi `wf plan r7k2 --rev N -f <file>` với đủ danh sách bước. Bước đã chạy giữ nguyên.
-- Không ảnh hưởng bước nào: làm tiếp.
-- Chủ mở lại bước đã xong: dừng việc đang làm, `wf status r7k2`, sửa theo lý do, rồi làm lại các bước sau.
+**The workflow always matches reality.** A done step is true only while its input is. When there is news (a message from the owner, a new result, a changed environment): compare with the workflow first, act later.
+- An old result is no longer true: `wf retry <earliest step it touches> --reason "what changed"`, the later steps open again by themselves.
+- The work must go another way (other cause, missing step, extra step): `wf status r7k2` for the rev, then `wf plan r7k2 --rev N -f <file>` with the full list of steps. Steps that ran stay as they are.
+- It touches no step: go on.
+- The owner reopened a done step: stop what you do, `wf status r7k2`, fix it by the reason, then do the later steps again.
 
-## 4. Hỏi chủ
-Chỉ hỏi khi có lựa chọn thật mà chủ phải chịu kết quả. Tự tra được thì tự tra.
-- `q`: một câu hỏi, nêu đúng chỗ phải chọn, hết ở dấu `?`. Ví dụ và số tiền để trong `effect`.
-- `why`: số liệu hoặc hậu quả nếu chọn sai, không phải "README bảo hỏi".
-- `effect`: chủ được gì, mất gì. `rec`: số thứ tự của lựa chọn bạn khuyên.
+## 4. Ask the owner
+Only when there is a real choice whose result the owner has to live with. Look up what you can look up.
+- `q`: one question about exactly what to choose, ends with `?`. Examples and amounts go into `effect`.
+- `why`: a number, or what a wrong choice costs, not "the README says to ask".
+- `effect`: what the owner gains and loses. `rec`: index of the option you recommend.
 ```json
-{"q": "Trùng món thì cộng số lượng hay giữ số lớn hơn?", "why": "12% khách có món trùng ở hai giỏ", "rec": 0,
- "options": [{"label": "Cộng số lượng", "effect": "Không mất món, có thể dư"},
-  {"label": "Giữ số lớn hơn", "effect": "Không dư, có thể thiếu món vừa thêm"}]}
+{"q": "Same item in both carts: add the numbers or keep the larger one?", "why": "12% of customers have the same item in both carts", "rec": 0,
+ "options": [{"label": "Add the numbers", "effect": "No item is lost, there may be too many"},
+  {"label": "Keep the larger one", "effect": "Never too many, a new item may be missing"}]}
 ```
-`wf ask <ref> -f <file>`, rồi `wf wait <decision>` bằng Bash `run_in_background`; trong lúc chờ làm bước khác.
-Lệnh thoát mã 3 (cổng, skip, retry): cũng `wf wait` chạy nền, được duyệt thì chạy lại đúng lệnh đó.
-Duyệt chỉ có giá trị cho đúng code lúc xin. Xin khi mọi kiểm tra đã xong và không ai còn sửa file; code đổi thì phải xin lại.
-Bị từ chối: đọc lời dặn, sửa, rồi xin lại với `--note` hoặc `--reason` nói đã đổi gì.
-Không bao giờ trả lời thay chủ, không tự bấm trang web, không gọi API trả lời.
+`wf ask <ref> -f <file>`, then `wf wait <decision>` in Bash with `run_in_background`; do other steps while you wait.
+Exit code 3 (gate, skip, retry): also `wf wait` in the background, once approved run the same command again.
+An approval holds only for the code at that moment. Ask when all checks are done and nobody edits files any more; code changed: ask again.
+Declined: read the note, fix it, then ask again with `--note` or `--reason` that says what changed.
+Never answer for the owner, never click the page, never call the answer API.
 
-## 5. Subagent
-`wf start` bước trước, rồi chạy subagent nền (`run_in_background: true` nếu tool Agent có), nhiều con trong một lượt: trang hiện từng con đang làm gì.
-- description: `[r7k2/s2.1] Sửa gộp giỏ` (tên không trùng trong một bước)
-- dòng đầu prompt: `Chạy wf brief r7k2/s2.1, báo bằng --as "Sửa gộp giỏ"`
+## 5. Subagents
+`wf start` the step first, then run subagents in the background (`run_in_background: true` if the Agent tool has it), several in one turn: the page shows what each one is doing.
+- description: `[r7k2/s2.1] Fix cart merge` (no name twice in one step)
+- first line of the prompt: `Run wf brief r7k2/s2.1, report with --as "Fix cart merge"`
 
-`wf brief` đã có việc, kết quả bước trước và cách báo. Prompt chỉ thêm file được sửa và điều brief chưa có.
-Kiểm kết quả của subagent rồi bạn tự `wf done`: worker không đóng bước.
-Worker ở terminal khác (codex, pi, claude): cùng dòng đầu prompt, chạy sau khi bạn đã `wf start`.
-Codex trong sandbox: thêm `-c sandbox_workspace_write.network_access=true`.
+`wf brief` already gives the task, the results before it and how to report. The prompt adds only the files it may edit and what the brief does not say.
+Check the subagent's result and run `wf done` yourself: a worker never closes a step.
+A worker in another terminal (codex, pi, claude): same first line, run after your `wf start`.
+Codex in a sandbox: add `-c sandbox_workspace_write.network_access=true`.
 
-## 6. Cách viết
-Từ khoá đứng đầu. Không câu đệm. Số và tên thay cho tính từ.
-- `Đã tiến hành tối ưu truy vấn` > `Query đơn hàng: 1,8 s còn 90 ms`
-- `Test đều ổn` > `npm test: 42/42 đạt`. `note` không nhắc lại tên bước: ghi số, tên, điều mới biết.
-- `Đã chọn cách tốt nhất` > `Chọn Postgres: 12 ms, MySQL 31 ms, SQLite 40 ms`
-- Bằng chứng `docs/db.md` > `docs/db.md:3; npm run bench: Postgres 12 ms`
-- `Có nên cải thiện phần đăng nhập không?` > `Khoá tài khoản sau 5 lần sai mật khẩu?`
+## 6. How to write
+Keyword first. No filler. Numbers and names instead of adjectives.
+- `Performed query optimisation` > `Order query: 1.8 s to 90 ms`
+- `Tests look fine` > `npm test: 42/42 pass`. `note` does not repeat the title: write numbers, names, what is new.
+- `Chose the best option` > `Chose Postgres: 12 ms, MySQL 31 ms, SQLite 40 ms`
+- Evidence `docs/db.md` > `docs/db.md:3; npm run bench: Postgres 12 ms`
+- `Should we improve login?` > `Lock an account after 5 wrong passwords?`
 
-Giới hạn ký tự: goal 80, kind 12, title 32, accept 80, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, tên agent 24, doing 60, luật 120, tên ghi nhớ 40, ghi nhớ 300. Một dòng. Dài quá thì viết lại, không cắt.
+Character limits: goal 80, kind 12, title 32, accept 80, note 80, reason 80, evidence 200, q 100, why 80, label 24, effect 60, agent name 24, doing 60, rule 120, memo title 40, memo 300. One line. Too long: rewrite it, never cut it.

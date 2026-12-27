@@ -66,7 +66,7 @@ test('accept needs a file of this try; wf run gives one, also when the command f
   assert.match(refused.err, /^E_PROOF .*wf run .*--file/);
   const ran = await w.wf(['run', `${r}/a`, '--', process.execPath, '-e', 'console.log("một"); console.error("đỏ"); process.exit(7)', '--', '--json', '--help']);
   assert.equal(ran.exit, 7);
-  assert.match(ran.out, /^một\nđã ghi f1: .*--json --help, thoát 7, \d+ s\n$/);
+  assert.match(ran.out, /^một\nrecorded f1: .*--json --help, exit 7, \d+ s\n$/);
   assert.equal(ran.err, 'đỏ\n');
   assert.equal((await w.done(`${r}/a.1`)).exit, 0);
   await w.wf(['retry', `${r}/a`, '--reason', 'sót']);
@@ -89,7 +89,7 @@ test('wf run starts nothing when the step cannot take evidence', async () => {
   }
   assert.ok(!existsSync(join(w.dir, 'ran')));
   for (const args of [['run', `${r}/a`], ['run', `${r}/a`, '--'], ['run', `${r}/a`, 'true']]) assert.match((await w.wf(args)).err, /^E_USAGE/);
-  assert.match((await w.wf(['run', `${r}/a`, '--', 'no-such-command'])).err, /^E_USAGE wf run: không chạy được no-such-command \(ENOENT\)/);
+  assert.match((await w.wf(['run', `${r}/a`, '--', 'no-such-command'])).err, /^E_USAGE wf run: cannot run no-such-command \(ENOENT\)/);
   assert.equal((await w.get(`/api/runs/${r}`)).files.length, 0);
 });
 
@@ -110,7 +110,7 @@ test('--file: several, copied at once, same content once, old files are marked',
   const [one, two] = [w.path('một.png', PNG), w.path('../../x'.replaceAll('/', '_'), 'log')];
   utimesSync(join(w.dir, two), new Date(0), new Date(0));
   const noted = await w.wf(['note', `${r}/a.1`, 'đã chụp', '--file', one, `--file=${two}`]);
-  assert.deepEqual(noted, { exit: 0, err: '', out: `đã nộp f1: một.png\nđã nộp f2: ${two}, cảnh báo: file có trước khi bước bắt đầu\n${r}/a.1 đã ghi\n` });
+  assert.deepEqual(noted, { exit: 0, err: '', out: `handed in f1: một.png\nhanded in f2: ${two}, warning: the file is older than the start of the step\n${r}/a.1 noted\n` });
   assert.equal((await w.done(`${r}/a.1`, '--file', one)).exit, 0);
   rmSync(join(w.dir, one));
   const { files } = await w.get(`/api/runs/${r}`);
@@ -192,15 +192,15 @@ test('a secret in the output, the command or a file never reaches the disk', asy
   const ran = await w.wf(['run', `${r}/a`, '--', 'sh', '-c', `echo "token ${a}"; echo "PASSWORD=${b}" >&2; git rev-parse HEAD 2>/dev/null; echo 24b26cc; exit 3`, '--token', c]);
   assert.equal(ran.exit, 3);
   assert.ok(ran.out.startsWith(`token ${a}\n`) && ran.err === `PASSWORD=${b}\n`, 'the terminal shows the output as it is');
-  assert.ok(!ran.out.split('đã ghi f1')[1].includes(a));
+  assert.ok(!ran.out.split('recorded f1')[1].includes(a));
   assert.equal((await w.wf(['note', `${r}/a.1`, `đang thử ${b.replace(/^/, 'PASSWORD=')}`])).exit, 0);
   assert.equal((await w.done(`${r}/a.1`, '--file', w.path('app.log', `Authorization: Bearer ${a}\nslack ${c}\ncommit 24b26cc\n`))).exit, 0);
   await w.close();
   const kept = readdirSync(w.home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), 'utf8'));
   for (const text of kept) for (const s of [a, b, c, 'a1B2a1B2']) assert.ok(!text.includes(s));
   const [log, file] = ['f1', 'f2'].map((id) => readFileSync(join(w.home, 'files', r, id), 'utf8'));
-  assert.deepEqual(log.split('\n').sort(), ['', '24b26cc', 'PASSWORD=[đã che]', 'token [đã che]']);
-  assert.equal(file, 'Authorization: Bearer [đã che]\nslack [đã che]\ncommit 24b26cc\n');
+  assert.deepEqual(log.split('\n').sort(), ['', '24b26cc', 'PASSWORD=[secret hidden]', 'token [secret hidden]']);
+  assert.equal(file, 'Authorization: Bearer [secret hidden]\nslack [secret hidden]\ncommit 24b26cc\n');
 });
 
 test('a huge line and a huge command keep their evidence', { timeout: 20000 }, async () => {
@@ -209,17 +209,17 @@ test('a huge line and a huge command keep their evidence', { timeout: 20000 }, a
   assert.equal(plain(`${'x'.repeat(1e6)}\rxong`), 'xong');
   assert.equal(plain('x'.repeat(1e6)).length, 1e6);
   const wide = await w.wf(['run', `${r}/a`, '--', process.execPath, '-e', 'process.stdout.write("x".repeat(1e6))']);
-  assert.match(wide.out, /đã ghi f1: /);
-  const long = await w.wf(['run', `${r}/a`, '--', 'sh', '-c', `: '${'ế'.repeat(20000)}'; echo xong`]);
+  assert.match(wide.out, /recorded f1: /);
+  const long = await w.wf(['run', `${r}/a`, '--', 'sh', '-c', `: '${'ế'.repeat(20000)}'; echo done`]);
   assert.deepEqual([long.exit, long.err], [0, '']);
-  assert.match(long.out, /đã ghi f2: /);
+  assert.match(long.out, /recorded f2: /);
 });
 
 test('log text: no colours, last state of a progress line, start and end kept', () => {
   assert.equal(plain('\x1b[31mđỏ\x1b[0m\r\n10%\r50%\r100%\nxong\x07'), 'đỏ\n100%\nxong');
   const log = logKeeper(10, 10);
   for (let i = 0; i < 100; i += 1) log.add(`${i % 10}`);
-  assert.equal(log.text(), '0123456789\n[đã cắt 80 ký tự]\n0123456789');
+  assert.equal(log.text(), '0123456789\n[cut 80 characters]\n0123456789');
   const small = logKeeper(10, 10);
   small.add('abc'); small.add('defghijkl');
   assert.equal(small.text(), 'abcdefghijkl');
@@ -231,8 +231,8 @@ test('page: what stands before a gate, and who made a file', () => {
   const run = { steps: [s('a', []), s('b', ['a']), s('c', ['a'], 'skipped'), s('g', ['b', 'c'], 'pending'), s('x', [])], files: [f('f1', 'a'), f('f2', 'x'), f('f3', 'b', { try: 0 })] };
   const proof = proofBefore(run, 'g');
   assert.deepEqual([proof.files, proof.steps.map((x) => x.step.id), proof.bare], [1, ['a'], ['Bước b']]);
-  assert.equal(fileFacts(f('f', 'a')), 'agent nộp');
-  assert.equal(fileFacts(f('f', 'a', { source: 'run', head: 'a1b2c3d', dirty: true, ms: 65000 })), 'wf ghi · a1b2c3d + chưa commit · 1 phút');
+  assert.equal(fileFacts(f('f', 'a')), 'handed in by the agent');
+  assert.equal(fileFacts(f('f', 'a', { source: 'run', head: 'a1b2c3d', dirty: true, ms: 65000 })), 'recorded by wf · a1b2c3d + uncommitted · 1 min');
 });
 
 test('the card of a subagent shows the command inside wf run', () => {
@@ -251,11 +251,11 @@ test('each kind of proof must be there; a full step still takes the kind it lack
   const ref = `${r}/a.1`;
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
   for (let i = 0; i < FILES_MAX; i += 1) assert.equal((await w.upload({ ref, source: 'file', name: 'a.log' }, `log ${i}`)).status, 200);
-  assert.match((await w.done(ref)).err, /^E_PROOF .*còn thiếu log lệnh \(wf run\), ảnh chụp \(--file\)/);
+  assert.match((await w.done(ref)).err, /^E_PROOF .*still needs a command log \(wf run\), a screenshot \(--file\)/);
   assert.equal((await w.upload({ ref, source: 'file', name: 'b.log' }, 'nữa')).status, 409);
   assert.equal((await w.wf(['run', ref, '--', 'true'])).exit, 0);
-  assert.match((await w.done(ref)).err, /còn thiếu ảnh chụp \(--file\)\./);
-  assert.match((await w.wf(['brief', ref])).out, /^Cần: ảnh chụp \(--file\)$/m);
+  assert.match((await w.done(ref)).err, /still needs a screenshot \(--file\)\./);
+  assert.match((await w.wf(['brief', ref])).out, /^Needs: a screenshot \(--file\)$/m);
   w.path('man.png', png);
   assert.equal((await w.done(ref, '--file', 'man.png')).exit, 0);
 });

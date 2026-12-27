@@ -3,7 +3,7 @@
 // Every pattern is linear: anchored on a literal, or bounded. Bounded repeats also keep the regexp stack small.
 import { basename } from 'node:path';
 
-export const HIDDEN = '[đã che]';
+export const HIDDEN = '[secret hidden]';
 
 const PASS = 'password|passwd|passphrase|passcode|store[_-]?pass|key[_-]?pass|[_-]pass|[_-]pwd';
 const NAME = `(?:${PASS}|token|secret|secret[_-]?key|api[_-]?key|access[_-]?key(?:[_-]?id)?|account[_-]?key|private[_-]?key|signing[_-]?key`
@@ -34,10 +34,10 @@ const RULES = [
   // Any other scheme: the parts after it are not known, so the whole header goes.
   [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}")(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])(?:\\.|[^"\\\r\n]){1,8000}/gi, `$1${HIDDEN}`],
   [/(authorization\\{0,7}["']?[ \t]{0,8}[:=][ \t]{0,8}(?:'|\\{1,7}["'])?)(?!(?:bearer|basic|token) )(?=[\w-]{1,40} {1,4}[^\s"'])[^\r\n'\\]{1,8000}/gi, `$1${HIDDEN}`],
-  [/(cookie\\?["']?[ \t]{0,8}:[ \t]{0,8})\[(?!đã)(?=[^\]]{0,200}=)[^\]]{1,8000}\]?/gi, `$1${HIDDEN}`],
+  [/(cookie\\?["']?[ \t]{0,8}:[ \t]{0,8})\[(?!secret hidden)(?=[^\]]{0,200}=)[^\]]{1,8000}\]?/gi, `$1${HIDDEN}`],
   [/(cookie\\?["']?[ \t]{0,8}:[ \t]{0,8}\\?["']?)(?=[^\s=]{1,100}=)[^\r\n"']{1,50000}/gi, `$1${HIDDEN}`],
-  [/(\bcurl\b[^\n]{0,500}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:)(?!\[đã)[^\s"']{1,2000}/g, `$1${HIDDEN}`],
-  [/(\blogin\s{1,8}\S{1,100}\s{1,8}password\s{1,8})(?!\[đã)\S{1,2000}/g, `$1${HIDDEN}`],
+  [/(\bcurl\b[^\n]{0,500}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:)(?!\[secret hidden)[^\s"']{1,2000}/g, `$1${HIDDEN}`],
+  [/(\blogin\s{1,8}\S{1,100}\s{1,8}password\s{1,8})(?!\[secret hidden)\S{1,2000}/g, `$1${HIDDEN}`],
   [new RegExp(`(<[\\w:.-]{0,40}?${NAME}>)[^<\\n]{1,20000}(?=</)`, 'gi'), `$1${HIDDEN}`],
   [new RegExp(`${START}(?:${FORMATS})`, 'g'), HIDDEN],
   [/\b([Bb]earer|[Bb]asic)( {1,4})(?=[\w.~+/-]{0,200}[\dA-Z=])[\w.~+/-]{16,20000}={0,4}/g, `$1$2${HIDDEN}`],
@@ -56,7 +56,7 @@ const COMPLAINT_RE = /(?:unexpected|invalid|illegal|expected|missing|unknown|wro
 function hideValue(all, name, between, value, escaped, at, text) {
   const open = escaped ?? (/^["'`]/.test(value) ? value[0] : '');
   const inner = value.slice(open.length);
-  if (inner.startsWith('[đã') || !/[\p{L}\p{N}]/u.test(inner)) return all;
+  if (/^\[(?:secret|cut)\b/.test(inner) || !/[\p{L}\p{N}]/u.test(inner)) return all;
   if (NOT_A_VALUE_RE.test(inner) || VARIABLE_RE.test(inner)) return all;
   if (COUNT_RE.test(inner) && !PASS_RE.test(name)) return all;
   // "Unexpected token: foo" is an error message, not a value.
@@ -64,7 +64,7 @@ function hideValue(all, name, between, value, escaped, at, text) {
   return name + between + open + HIDDEN;
 }
 
-/** In a sentence "token: hết hạn" is prose; a value there is quoted, assigned with "=" or has a digit. */
+/** In a sentence "token: expired" is prose; a value there is quoted, assigned with "=" or has a digit. */
 const hideInSentence = (...m) => (/:\s*$/.test(m[2]) && !/^["'`\\]|\d/.test(m[3]) ? m[0] : hideValue(...m));
 
 /** The same text with every known secret replaced. Hiding twice changes nothing more. `sentence`: written by a person or an agent, not by a program. */

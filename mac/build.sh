@@ -32,8 +32,8 @@ put CFBundleDevelopmentRegion string vi
 put LSMinimumSystemVersion string 14.0
 put NSHighResolutionCapable bool YES
 put NSAppTransportSecurity json '{"NSAllowsLocalNetworking": true}'
-put NSDesktopFolderUsageDescription string "stepgate chạy server từ thư mục mã nguồn của nó."
-put NSDocumentsFolderUsageDescription string "stepgate chạy server từ thư mục mã nguồn của nó."
+put NSDesktopFolderUsageDescription string "stepgate runs its server from its source folder."
+put NSDocumentsFolderUsageDescription string "stepgate runs its server from its source folder."
 # An app opened from the Finder has no shell PATH.
 put WFNode string "$node"
 put WFCli string "$root/bin/wf.mjs"

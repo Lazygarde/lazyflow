@@ -42,7 +42,7 @@ export function logKeeper(head = LOG_HEAD, tail = LOG_TAIL) {
         [start, end] = [start.slice(0, head), start.slice(head)];
       } else return start;
       const cut = lost + Math.max(0, start.length - head) + Math.max(0, end.length - tail);
-      return `${start.slice(0, head)}\n[đã cắt ${cut} ký tự]\n${end.slice(Math.max(0, end.length - tail))}`;
+      return `${start.slice(0, head)}\n[cut ${cut} characters]\n${end.slice(Math.max(0, end.length - tail))}`;
     },
   };
 }
@@ -77,7 +77,7 @@ export async function record(words, { cwd, stdout, stderr }) {
       child.on('exit', (value, signal) => setTimeout(end, DRAIN_MS, value, signal).unref());
     });
   } catch (err) {
-    throw new WfError('E_USAGE', { what: `wf run: không chạy được ${words[0]} (${err.code})` });
+    throw new WfError('E_USAGE', { what: `wf run: cannot run ${words[0]} (${err.code})` });
   } finally {
     for (const s of signals) process.off(s, forward);
     child.stdout.destroy();
@@ -86,7 +86,7 @@ export async function record(words, { cwd, stdout, stderr }) {
   const ms = Date.now() - started;
   // Short: it travels in the URL, and only this much is stored.
   const cmd = clip(hideWords(words).map((w) => (/^[\w@%+=:,./-]+$/.test(w) || w === HIDDEN ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(' '), 200);
-  return { exit, bytes: Buffer.from(log.text() || '(không in gì)\n'), meta: { source: 'run', name: `${basename(words[0])}.log`, cmd, exit, ms, ...code } };
+  return { exit, bytes: Buffer.from(log.text() || '(no output)\n'), meta: { source: 'run', name: `${basename(words[0])}.log`, cmd, exit, ms, ...code } };
 }
 
 /** Only text is changed: anything else would break. */
@@ -100,8 +100,8 @@ function hideBytes(bytes) {
 /** A file of the agent as an upload. */
 export function fromFile(path, name) {
   let stat;
-  try { stat = statSync(path); } catch { throw new WfError('E_USAGE', { what: `wf ${name}: không đọc được ${path}` }); }
-  if (!stat.isFile() || stat.size === 0) throw new WfError('E_USAGE', { what: `wf ${name}: ${path} không phải file hoặc đang trống` });
+  try { stat = statSync(path); } catch { throw new WfError('E_USAGE', { what: `wf ${name}: cannot read ${path}` }); }
+  if (!stat.isFile() || stat.size === 0) throw new WfError('E_USAGE', { what: `wf ${name}: ${path} is not a file or is empty` });
   if (stat.size > FILE_MAX) throw new WfError('E_FILE_BIG', { file: basename(path), max: FILE_MAX / 1048576 });
   return { bytes: hideBytes(readFileSync(path)), meta: { source: 'file', name: basename(path), mtime: stat.mtime.toISOString() } };
 }

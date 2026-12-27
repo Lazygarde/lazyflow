@@ -10,7 +10,7 @@ run.flow id project base|null saved|null verdict|null why|null      null: a run 
 
 - **Project**: the git common dir without `/.git`, so worktrees and subfolders share flows (`projectOf`); outside git the real path.
 - **Kind**: compared by `flowKey` (letters and digits, lower case). Flow id: hash of project and key. File: `flows/<id>.json`, at most `FLOW_VERSIONS_MAX` versions.
-- **accept** ("đạt khi"): what must be true to close the step. Optional. Shown by `wf start`, `wf brief` and the page. Left out for a step id that already had one: kept; `null`: removed.
+- **accept** ("done when"): what must be true to close the step. Optional. Shown by `wf start`, `wf brief` and the page. Left out for a step id that already had one: kept; `null`: removed.
 
 ## Use: `wf new`
 
@@ -42,7 +42,7 @@ A run with `run.flow` closes only with a verdict, else `E_FLOW_END`: the deviati
 
 ## Owner
 
-The page has a project menu and a `Flow` tab: every flow of every project, its steps, versions, runs and numbers, also when no run is open. Saving asks nothing. A run shows `Flow release v3 → v4` and the reason; a click shows the steps, what changed per version, and `Quay lại v3`. That adds a version with the old steps whose `why` names what was dropped, so the next agent does not add it again. Only the owner can remove a gate this way.
+The page has a project menu and a `Flow` tab: every flow of every project, its steps, versions, runs and numbers, also when no run is open. Saving asks nothing. A run shows `Flow release v3 → v4` and the reason; a click shows the steps, what changed per version, and `Go back to v3`. That adds a version with the old steps whose `why` names what was dropped, so the next agent does not add it again. Only the owner can remove a gate this way.
 
 | Route | |
 |---|---|

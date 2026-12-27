@@ -24,7 +24,7 @@ func startServer() async -> String? {
     DispatchQueue.global().async {
       let node = [info["WFNode"] as? String, "/opt/homebrew/bin/node", "/usr/local/bin/node"].compactMap { $0 }
         .first { FileManager.default.isExecutableFile(atPath: $0) }
-      guard let node, let cli = info["WFCli"] as? String else { return done.resume(returning: "Không tìm thấy node. Cài node rồi chạy lại npm run app.") }
+      guard let node, let cli = info["WFCli"] as? String else { return done.resume(returning: "node was not found. Install node, then run npm run app again.") }
       let process = Process()
       let errors = Pipe()
       process.executableURL = URL(fileURLWithPath: node)
@@ -34,7 +34,7 @@ func startServer() async -> String? {
       do { try process.run() } catch { return done.resume(returning: error.localizedDescription) }
       let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
       process.waitUntilExit()
-      done.resume(returning: process.terminationStatus == 0 ? nil : text.isEmpty ? "wf status: mã \(process.terminationStatus)" : text)
+      done.resume(returning: process.terminationStatus == 0 ? nil : text.isEmpty ? "wf status: code \(process.terminationStatus)" : text)
     }
   }
 }
@@ -141,7 +141,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       told.insert(one.id)
       if late { reminded.insert(one.id) }
       let content = UNMutableNotificationContent()
-      content.title = late ? "\(one.project): vẫn chờ bạn, đã \(waited(one.asked))" : "\(one.project): cần bạn chốt"
+      content.title = late ? "\(one.project): still waiting for you, for \(waited(one.asked))" : "\(one.project): needs your decision"
       content.subtitle = one.goal
       content.body = one.question
       content.sound = .default
@@ -160,7 +160,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   private func waited(_ from: Date) -> String {
     let minutes = Int(Date().timeIntervalSince(from) / 60)
-    return minutes < 60 ? "\(minutes) phút" : minutes % 60 == 0 ? "\(minutes / 60) giờ" : "\(minutes / 60) giờ \(minutes % 60) phút"
+    return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
   }
 
   /// The owner may change this in System Settings at any time.
@@ -176,7 +176,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   private func show(_ problem: String) {
     let safe = problem.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-    web.loadHTMLString("<meta name=color-scheme content='light dark'><body style='font:15px system-ui;padding:30vh 48px;text-align:center'><b>Chưa mở được server</b><p>\(safe)", baseURL: nil)
+    web.loadHTMLString("<meta name=color-scheme content='light dark'><body style='font:15px system-ui;padding:30vh 48px;text-align:center'><b>The server did not start</b><p>\(safe)", baseURL: nil)
   }
 
   // ---- menu bar item, Dock and menus
@@ -187,18 +187,18 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     image?.isTemplate = true
     item.button?.image = image
     item.button?.title = count > 0 ? " \(count)" : ""
-    item.button?.toolTip = count > 0 ? "Cần bạn chốt: \(count)" : "stepgate"
+    item.button?.toolTip = count > 0 ? "Needs your decision: \(count)" : "stepgate"
     NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     let menu = NSMenu()
-    if waiting.isEmpty { menu.addItem(withTitle: "Không có gì chờ bạn", action: nil, keyEquivalent: "") }
+    if waiting.isEmpty { menu.addItem(withTitle: "Nothing waits for you", action: nil, keyEquivalent: "") }
     for one in waiting {
       let entry = menu.addItem(withTitle: "\(one.project): \(one.question)", action: #selector(openWaiting(_:)), keyEquivalent: "")
       entry.representedObject = one.run
     }
     menu.addItem(.separator())
-    if muted { menu.addItem(withTitle: "Bật thông báo…", action: #selector(openSettings), keyEquivalent: "") }
-    menu.addItem(withTitle: "Mở stepgate", action: #selector(openWindow), keyEquivalent: "")
-    menu.addItem(withTitle: "Thoát", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+    if muted { menu.addItem(withTitle: "Turn on notifications…", action: #selector(openSettings), keyEquivalent: "") }
+    menu.addItem(withTitle: "Open stepgate", action: #selector(openWindow), keyEquivalent: "")
+    menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     item.menu = menu
   }
 
@@ -224,11 +224,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       holder.submenu = menu
       bar.addItem(holder)
     }
-    add("stepgate", [("Ẩn stepgate", #selector(NSApplication.hide(_:)), "h"), ("Thoát stepgate", #selector(NSApplication.terminate(_:)), "q")])
-    add("Sửa", [("Hoàn tác", Selector(("undo:")), "z"), ("Làm lại", Selector(("redo:")), "Z"), ("Cắt", #selector(NSText.cut(_:)), "x"),
-      ("Chép", #selector(NSText.copy(_:)), "c"), ("Dán", #selector(NSText.paste(_:)), "v"), ("Chọn hết", #selector(NSText.selectAll(_:)), "a")])
-    add("Xem", [("Tải lại", #selector(reload), "r"), ("Mở trong trình duyệt", #selector(openInBrowser), "b")])
-    add("Cửa sổ", [("Mở cửa sổ", #selector(openWindow), "0"), ("Thu nhỏ", #selector(NSWindow.performMiniaturize(_:)), "m"), ("Đóng", #selector(NSWindow.performClose(_:)), "w")])
+    add("stepgate", [("Hide stepgate", #selector(NSApplication.hide(_:)), "h"), ("Quit stepgate", #selector(NSApplication.terminate(_:)), "q")])
+    add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"),
+      ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
+    add("View", [("Reload", #selector(reload), "r"), ("Open in Browser", #selector(openInBrowser), "b")])
+    add("Window", [("Open Window", #selector(openWindow), "0"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), ("Close", #selector(NSWindow.performClose(_:)), "w")])
     return bar
   }
 

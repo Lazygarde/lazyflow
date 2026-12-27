@@ -36,20 +36,20 @@ export function readGuard(dir) {
     text = readFileSync(join(dir, '.stepgate.json'), 'utf8');
   } catch (err) {
     if (err.code === 'ENOENT') return [];
-    throw bad(`không đọc được (${err.code})`);
+    throw bad(`cannot be read (${err.code})`);
   }
   let config;
-  try { config = JSON.parse(text); } catch { throw bad('sai JSON'); }
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) throw bad('cần {"guard": [...]}');
+  try { config = JSON.parse(text); } catch { throw bad('not JSON'); }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) throw bad('needs {"guard": [...]}');
   if (config.guard === undefined) return [];
   const isText = (s) => typeof s === 'string' && s !== '';
   const rules = Array.isArray(config.guard) ? config.guard.map((g) => (typeof g === 'string' ? { match: g } : g)) : [null];
   // An unknown key is an error: a misspelled "step" would let any gate open the command.
   const known = (g) => g !== null && typeof g === 'object' && Object.keys(g).every((k) => k === 'match' || k === 'step');
   if (!rules.every((g) => known(g) && isText(g.match) && (g.step === undefined || isText(g.step)))) {
-    throw bad('guard cần danh sách regex hoặc {"match": regex, "step": regex}');
+    throw bad('guard needs a list of regex or {"match": regex, "step": regex}');
   }
-  const compile = (source) => { try { return new RegExp(source, 'i'); } catch { throw bad(`regex sai: ${source}`); } };
+  const compile = (source) => { try { return new RegExp(source, 'i'); } catch { throw bad(`bad regex: ${source}`); } };
   return rules.map(({ match, step = null }) => {
     if (step !== null) compile(step);
     return { source: match, re: compile(match), step };
@@ -110,7 +110,7 @@ async function onGuard({ read, env, project, signal }) {
   const dir = project || env[ENV.project] || p?.cwd;
   const guards = dir ? readGuard(dir) : null;
   if (guards?.length === 0) return null;
-  if (!guards || typeof command !== 'string') throw new WfError('E_JSON', { what: 'payload của hook' });
+  if (!guards || typeof command !== 'string') throw new WfError('E_JSON', { what: 'hook payload' });
   // The full command, before any trimming, also as the shell reads it: backslash + newline joins the lines.
   const joined = command.replace(/\\\r?\n/g, '');
   const hits = guards.filter(({ re }) => re.test(command) || re.test(joined));

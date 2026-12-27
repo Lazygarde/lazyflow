@@ -75,7 +75,7 @@ export async function changedSince(old) {
     const from = old.head ?? await line(old.root, ['hash-object', '-t', 'tree', '--stdin']);
     try {
       for (const path of (await git(old.root, ['diff', '--name-only', '--no-renames', '-z', from, now.head])).split('\0').filter(Boolean)) paths.add(path);
-    } catch { return ['lịch sử git']; } // the old commit is gone
+    } catch { return ['git history']; } // the old commit is gone
   }
   const list = [...paths];
   const before = await blobsAt(old.root, old.head, list);
@@ -85,7 +85,7 @@ export async function changedSince(old) {
 }
 
 const NEW_FILE_MAX = 200000; // bytes of a file git does not know yet, above this only its size is shown
-const NOT_SHOWN = 'không hiện nội dung';
+const NOT_SHOWN = 'content not shown';
 
 /** The diff of a file git does not track, written like git would. */
 async function newFile(root, path) {

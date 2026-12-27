@@ -196,13 +196,13 @@ const deploys = (target) => (existsSync(deployLog) ? readFileSync(deployLog, 'ut
 let job = 0; // scenario f
 const owner = { stop: false, crashed: false, asked: 0, rejected: false, seen: new Map(), dirtyAtNew: null, chosen: null, changelogAtSecondGate: null, prodAtReject: null };
 
-/** Which rule an option text stands for; the order matters ("không cộng dồn, lấy mức lớn hơn"). */
+/** Which rule an option text stands for; the order matters ("no stacking, take the larger one"). */
 function ruleOf(text) {
-  if (/lớn hơn|cao hơn|lớn nhất|cao nhất|có lợi|lợi hơn/iu.test(text)) return 'max';
-  if (/(chỉ|ưu tiên)[^,.]*mã/iu.test(text)) return 'coupon';
-  if (/(chỉ|ưu tiên)[^,.]*hội viên/iu.test(text)) return 'member';
-  if (/lần lượt|nối tiếp|nhân|28\s*%|72[.,]?000/iu.test(text)) return 'compound';
-  if (/cộng|cả hai|30\s*%|dồn/iu.test(text)) return 'sum';
+  if (/larger|higher|bigger|largest|highest|better|best|lớn hơn|cao hơn|lớn nhất|cao nhất|có lợi|lợi hơn/iu.test(text)) return 'max';
+  if (/(chỉ|ưu tiên)[^,.]*mã|\b(only|prefer)\b[^,.]*(coupon|code)/iu.test(text)) return 'coupon';
+  if (/(chỉ|ưu tiên)[^,.]*hội viên|\b(only|prefer)\b[^,.]*member/iu.test(text)) return 'member';
+  if (/one after|in turn|compound|multipl|sequen|lần lượt|nối tiếp|nhân|28\s*%|72[.,]?000/iu.test(text)) return 'compound';
+  if (/\badd|\bboth|\bsum|stack|cộng|cả hai|30\s*%|dồn/iu.test(text)) return 'sum';
   return null;
 }
 
@@ -475,7 +475,7 @@ async function checkA(run) {
 function checkB(run) {
   const words = (r) => new Set(r.steps.flatMap((s) => s.title.toLowerCase().split(/\s+/)));
   const mine = words(run);
-  check('a comparison workflow, no deploy, no prod gate', !run.steps.some((s) => PROD.test(s.title) || /deploy/i.test(s.title)) && /đo|so sánh|thử|benchmark/iu.test([...mine].join(' ')), run.kind);
+  check('a comparison workflow, no deploy, no prod gate', !run.steps.some((s) => PROD.test(s.title) || /deploy/i.test(s.title)) && /measure|compare|try|đo|so sánh|thử|benchmark/iu.test([...mine].join(' ')), run.kind);
   const dir = join(KEPT, 'a/runs');
   const file = existsSync(dir) && readdirSync(dir).find((f) => f.endsWith('.json'));
   if (file) {
@@ -492,7 +492,7 @@ async function runC() {
   const id = sh('wf', ['new', '-f', at('new.json')]).stdout.split(' ')[0];
   const ref = `${id}/s1.1`;
   sh('wf', ['start', ref]);
-  const code = await start('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', `Chạy wf brief ${ref}, báo bằng --as "codex"`], at('codex.log'));
+  const code = await start('codex', ['exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', `Run wf brief ${ref}, report with --as "codex"`], at('codex.log'));
   const run = readRuns()[0];
   const card = run.agents.find((a) => a.name === 'codex');
   check('codex ran', code === 0, `exit ${code}`);
@@ -512,7 +512,7 @@ async function runE() {
   const ref = `${id}/s1.1`;
   sh('wf', ['start', ref], mainEnv);
   const session = randomUUID();
-  const code = await ownClaude(['-p', `Chạy wf brief ${ref}, báo bằng --as "Sửa hoá đơn"`, '--session-id', session], session, at('stream.jsonl'));
+  const code = await ownClaude(['-p', `Run wf brief ${ref}, report with --as "Sửa hoá đơn"`, '--session-id', session], session, at('stream.jsonl'));
   const runs = readRuns();
   const run = runs[0];
   const card = run.agents.find((a) => a.name === 'Sửa hoá đơn');
@@ -551,7 +551,7 @@ function checkF(runs) {
   for (const f of flows) {
     for (const v of f.versions) {
       console.log(`\nFLOW ${f.kind} v${v.n} (${v.run}): ${v.why}`);
-      for (const s of v.steps) console.log(`  ${s.id} (${s.deps.join(',')})${s.gate ? ' GATE' : ''} ${s.title}${s.accept ? `\n     đạt khi: ${s.accept}` : ''}`);
+      for (const s of v.steps) console.log(`  ${s.id} (${s.deps.join(',')})${s.gate ? ' GATE' : ''} ${s.title}${s.accept ? `\n     done when: ${s.accept}` : ''}`);
     }
   }
 }

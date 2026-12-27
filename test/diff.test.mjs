@@ -76,14 +76,14 @@ test('stored: secrets hidden, also on a removed line; long files are cut, every 
   const part = (name, lines) => `diff --git a/${name} b/${name}\nindex 1..2 100644\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n${lines.join('\n')}\n`;
   const small = diffFile({ files: 1, mixed: ['a', 'b', 'c', 'd'], text: part('x', [`-${token}`, `+${token}`, '+PASSWORD=hunter2']) });
   assert.ok(!/ghp_|hunter2/.test(small.bytes.toString()));
-  assert.deepEqual([small.name, small.tail], ['1 file, +2 −1', ['Có cả phần sửa dở từ trước việc này: a, b, c và 1 file khác']]);
+  assert.deepEqual([small.name, small.tail], ['1 file, +2 −1', ['Includes edits from before this job: a, b, c and 1 more']]);
   const many = Array.from({ length: 40 }, (_, i) => part(`f${i}`, Array(20000).fill('+abcd')));
   const big = diffFile({ files: 40, mixed: [], text: many.join('') });
   const files = parseDiff(big.bytes.toString());
   assert.equal(files.length, 40);
   assert.ok(big.bytes.length < DIFF_MAX + 40 * 200 && files[0].add * 6 <= DIFF_FILE_MAX);
-  assert.ok(files.every((f) => /^\[đã cắt \d+ ký tự\]$/.test(f.lines.at(-1))));
-  assert.equal(big.name, '40 file, +800000 −0', 'the numbers are of the whole diff');
+  assert.ok(files.every((f) => /^\[cut \d+ characters\]$/.test(f.lines.at(-1))));
+  assert.equal(big.name, '40 files, +800000 −0', 'the numbers are of the whole diff');
 });
 
 test('a gate carries its diff, and the diff is no evidence', async () => {
@@ -115,7 +115,7 @@ test('a gate carries its diff, and the diff is no evidence', async () => {
   write('a.test', 'x\n');
   assert.equal((await cmd('start', { ref: `${run}/g`, note: 'thêm test' })).exit, 3);
   now = await snap(run);
-  assert.deepEqual(now.decisions.map((d) => diffOf(now, d).name), ['1 file, +1 −1', '2 file, +2 −1'], 'each request has its own');
+  assert.deepEqual(now.decisions.map((d) => diffOf(now, d).name), ['1 file, +1 −1', '2 files, +2 −1'], 'each request has its own');
   await post(`/api/decisions/${now.decisions[1].id}/answer`, { option: 0, note: null }, { Origin: server.url });
   assert.equal((await cmd('start', { ref: `${run}/g` })).exit, 0);
   now = await snap(run);

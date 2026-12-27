@@ -1,10 +1,10 @@
 # stepgate
 
-AI agent tự viết workflow cho việc của nó. Code bắt nó làm đúng workflow. Bạn xem từng bước và từng subagent chạy trực tiếp trên một trang web local, và chốt những chỗ cần chốt.
+An AI agent writes the workflow for its own job. Code makes it follow that workflow. You watch every step and every subagent live on one local page, and decide where a decision is needed.
 
-Cần Node >= 24. Không có dependency.
+Needs Node >= 24. No dependencies.
 
-## Cài: 3 lệnh
+## Install: 3 commands
 
 ```sh
 ln -s "$PWD/bin/wf.mjs" ~/.local/bin/wf
@@ -12,89 +12,88 @@ wf install --project ~/code/shop
 wf ui
 ```
 
-- Lệnh 1 chạy trong thư mục stepgate; `~/.local/bin` phải có trong `PATH`.
-- `wf install` hiện thay đổi rồi mới hỏi ghi. Nó thêm hook vào `.claude/settings.local.json` và skill vào `.claude/skills/wf/` của project. Không đụng `~/.claude`.
-- Antigravity: thêm `--agent antigravity`, xem mục dưới. Cài cả hai cho một project cũng được.
-- Sau khi cài: mở phiên `claude` mới trong project.
+- Run the first one in the stepgate folder; `~/.local/bin` must be in your `PATH`.
+- `wf install` shows the change before it asks to write. It adds hooks to `.claude/settings.local.json` and the skill to `.claude/skills/wf/` of the project. It never touches `~/.claude`.
+- Antigravity: add `--agent antigravity`, see below. One project can have both.
+- Afterwards: open a new `claude` session in the project.
 
-## Dùng hằng ngày
+## Every day
 
-1. Giao việc như thường. Việc từ 3 bước, agent tự tạo run. Muốn chắc chắn: thêm "dùng wf".
-2. Agent gửi link. Trang hiện bước nào đang làm, subagent nào đang làm gì, bằng chứng từng bước.
-3. `wf status`: xem nhanh ở terminal. `wf stop`: tắt server; lệnh `wf` sau tự mở lại, app đang mở cũng vậy: thoát app trước.
+1. Give work as usual. From 3 steps on, the agent makes a run by itself. To be sure: add "use wf".
+2. The agent sends a link. The page shows which step runs, what each subagent does, and the evidence of each step.
+3. `wf status`: a quick look in the terminal. `wf stop`: stops the server; the next `wf` command starts it again, and so does the app: quit the app first.
+4. The page opens on the **Overview**: every run of every project in the columns Waiting for you, Running, Stuck / failed, Done today; approve right there. Away for more than 5 minutes: **Since your last visit** says what is done, failed or waiting. On the left: choose a project, tabs **Run**, **Flow** and **Rules**.
 
-4. Mở trang là **Toàn cảnh**: mọi run của mọi dự án theo cột Chờ bạn, Đang chạy, Kẹt / lỗi, Xong hôm nay, duyệt được ngay. Vắng quá 5 phút thì có dòng **Từ lần trước bạn xem**: việc nào xong, lỗi, chờ bạn. Cột trái: chọn dự án, tab **Run**, **Flow** và **Luật**.
+Agents write in English. Data is in `~/.stepgate` (change with `WF_HOME`), port 4517 (change with `WF_PORT`).
 
-Dữ liệu nằm ở `~/.stepgate` (đổi bằng `WF_HOME`), cổng 4517 (đổi bằng `WF_PORT`).
+## macOS app
 
-## App macOS
+`npm run app` builds it into `~/Applications/stepgate.app` (needs the Xcode command line tools). Run it again after you move the stepgate folder or edit `mac/`.
+- The window is the page above. Menu bar and Dock show how many decisions wait for you.
+- Something to decide: you get a notification, a click opens the run. After 1 hour of waiting you get one more. Notifications must be allowed; refused by mistake: menu bar > **Turn on notifications…**.
+- macOS asks for access to the Desktop when stepgate is there: choose Allow. It asks again after every build.
+- Close the window: the app stays in the menu bar. Quit the app: the server goes on.
+- The app is not signed by Apple, it is only for the computer that built it.
 
-`npm run app` dựng và cài vào `~/Applications/stepgate.app` (cần Xcode command line tools). Chạy lại sau khi dời thư mục stepgate hoặc sửa `mac/`.
-- Cửa sổ là trang web ở trên. Menu bar và Dock hiện số việc chờ bạn.
-- Có việc cần chốt: máy báo, bấm vào là mở đúng run. Chờ quá 1 giờ thì báo lại một lần. Cần cho phép thông báo; lỡ từ chối thì menu bar > **Bật thông báo…**.
-- macOS hỏi quyền đọc Desktop khi stepgate nằm ở đó: chọn Allow. Mỗi lần dựng lại app sẽ hỏi lại.
-- Đóng cửa sổ: app vẫn ở menu bar. Thoát app: server vẫn chạy.
-- App chưa có chữ ký Apple, chỉ dùng trên máy đã dựng nó.
+## Decide
 
-## Chốt
+**Needs your decision** is at the top. Answers are possible only on the page.
+- A question: choose an option, or write another answer.
+- A gate: the agent cannot start that step before you approve. A step with prod, release, migrate, delete... in its title is always a gate.
+- To decline you write a reason in **Note**: the agent fixes it and asks again.
+- Not happy with a done step: click it, **Reopen this step**, write why. The later steps run again. This also works on a closed run.
+- An agent that stopped does not wake up by itself: press **Copy message** on a stuck run or a reopened step and paste it into its session.
+- No deadline, no automatic approval.
 
-Mục **Cần bạn chốt** nằm trên cùng, chỉ trả lời được trên trang.
-- Agent hỏi: chọn một phương án, hoặc viết câu trả lời khác.
-- Cổng duyệt: agent không bắt đầu được bước đó khi bạn chưa duyệt. Bước có tên chứa prod, release, migrate, xoá... luôn là cổng.
-- Từ chối thì phải ghi lý do vào **Dặn thêm**: agent sửa rồi xin lại.
-- Bước đã xong mà chưa ưng: bấm vào bước, **Mở lại bước này**, ghi lý do. Các bước sau chạy lại. Run đã đóng cũng mở lại được.
-- Agent nghỉ giữa chừng thì không tự dậy: bấm **Chép lời nhắn** ở run kẹt hoặc bước vừa mở lại, dán vào phiên của nó.
-- Không có hạn giờ, không tự duyệt.
+## Evidence
 
-## Bằng chứng
+A step with "done when" closes only with a real file, shown on the page and next to Approve.
+- A step can ask for a kind: **Command log**, **Screenshot**. It cannot close without it, and the page says what is missing.
+- `recorded by wf`: the agent ran the command with `wf run`; the tool kept output, exit code and commit.
+- At a gate the page shows **Code changed since the job began**: every file, click for the lines. The tool takes it, the agent cannot edit it.
+- `handed in by the agent`: pictures and logs it sent. Weaker; a file older than the step is marked.
+- Files are in `~/.stepgate/files`, up to 10 MB each, removed when their closed run leaves the newest 50. Tokens, passwords and API keys in logs become `[secret hidden]`; keys of unknown form and keys in pictures do not.
+- Do not allow `Bash(wf *)` in advance: `wf run` can run any command.
 
-Bước có "đạt khi" chỉ đóng được khi có file thật kèm theo, xem ngay trên trang và cạnh nút Duyệt.
-- Bước có thể đòi đúng loại: **Log lệnh**, **Ảnh chụp**. Thiếu loại nào thì chưa đóng được, trang ghi rõ còn thiếu gì.
-- `wf ghi`: agent chạy lệnh qua `wf run`, tool tự lưu output, mã thoát, commit.
-- Khi xin duyệt, trang hiện **Code đổi từ đầu việc**: từng file, bấm vào để xem dòng nào đổi. Tool tự chụp, agent không sửa được.
-- `agent nộp`: ảnh, log agent đưa lên. Yếu hơn; file có từ trước khi bước bắt đầu thì bị đánh dấu.
-- File nằm ở `~/.stepgate/files`, tối đa 10 MB, tự dọn khi run đã đóng ra khỏi 50 run mới nhất. Token, mật khẩu, khoá API trong log bị thay bằng `[đã che]`; khoá dạng lạ và khoá trong ảnh thì không.
-- Đừng cho phép sẵn `Bash(wf *)`: `wf run` chạy được mọi lệnh.
+## Flow: better every time
 
-## Flow: làm lần sau tốt hơn lần trước
+Each kind of job (`bug`, `release`...) of a project has a flow. The agent starts from it, adapts it, and at the end keeps it or saves a better version.
+- The page shows `Flow release v3 → v4` and why. Click to see every version, **Go back to v3** if you do not like it.
+- Tab **Flow**: the flows of all projects, which step is slow, which is often done again, which runs used it.
+- An agent cannot drop a gate of a flow by itself.
+- `wf flow`: see them in the terminal. Worktrees of one repo share flows, rules and memos.
+- Tab **Rules**: agents propose rules for the project; they count once you approve (no notification), or add, edit and drop them yourself. **Memos** are notes of agents for later sessions; they expire when unopened for 14 days.
 
-Mỗi loại việc (`bug`, `release`...) trong dự án có một flow. Agent lấy flow ra, chỉnh theo việc mới; xong việc thì giữ nguyên hoặc cải thiện thành bản mới.
-- Trang hiện `Flow release v3 → v4` và lý do. Bấm vào để xem từng bản, **Quay lại v3** nếu không ưng.
-- Tab **Flow**: flow của mọi dự án, bước nào chậm, bước nào hay phải làm lại, đã dùng cho run nào.
-- Cổng duyệt trong flow: agent không tự bỏ được.
-- `wf flow`: xem ở terminal. Các worktree của một repo dùng chung flow, luật và ghi nhớ.
-- Tab **Luật**: agent đề xuất luật cho dự án, bạn duyệt mới có hiệu lực (không có thông báo), hoặc tự thêm, sửa, bỏ. **Ghi nhớ** agent tự ghi cho phiên sau; 14 ngày không ai mở thì hết hạn.
+## Guard: block Bash commands
 
-## Guard: chặn lệnh Bash
-
-Viết `.stepgate.json` ở gốc project, rồi chạy lại `wf install`:
+Write `.stepgate.json` in the project root, then run `wf install` again:
 
 ```json
-{"guard": [{"match": "npm publish", "step": "phát hành"}, "deploy.*prod"]}
+{"guard": [{"match": "npm publish", "step": "publish"}, "deploy.*prod"]}
 ```
 
-- Lệnh khớp `match` chỉ chạy được khi bước cổng có tên khớp `step` đang chạy. Chỉ ghi regex: cổng nào cũng mở được, nên việc có nhiều cổng thì ghi `step`.
-- Server tắt hoặc file hỏng: lệnh bị chặn, không lọt.
-- Tắt guard: xoá `guard` trong file, chạy lại `wf install`.
-- Chuyển thư mục stepgate: chạy lại `wf install`. Nếu không, project có guard bị chặn mọi lệnh Bash.
+- A command that matches `match` runs only while a gate step whose title matches `step` is running. A regex alone: any gate opens it, so with several gates write `step`.
+- Server down or file broken: the command is blocked, never let through.
+- Turn it off: delete `guard` from the file, run `wf install` again.
+- Moved the stepgate folder: run `wf install` again. Otherwise a project with a guard has every Bash command blocked.
 
 ## Antigravity
 
-`wf install --agent antigravity --project ~/code/shop`, rồi mở hội thoại mới. Có đủ như Claude Code: tự tạo run, cổng duyệt, guard, hiện subagent, chặn dừng giữa chừng.
-- File nằm ở `.agents/` của project và chứa đường dẫn máy này: đừng commit. Chỗ đã có hook khác thì giữ nguyên.
-- Đổi `.stepgate.json` hoặc dời stepgate: chạy lại lệnh trên.
+`wf install --agent antigravity --project ~/code/shop`, then open a new conversation. All of it works as in Claude Code: runs, gates, guard, subagents, no stopping halfway.
+- The files are in `.agents/` of the project and hold paths of this computer: do not commit them. Other hooks there stay.
+- Changed `.stepgate.json` or moved stepgate: run the command again.
 
-## Codex, pi, agent khác
+## Codex, pi, other agents
 
-- Dán kết quả `wf guide` vào prompt, hoặc bảo agent chạy `wf guide`.
-- Giao một bước: dòng đầu prompt là `Chạy wf brief r7k2/s3.1, báo bằng --as "codex"`.
-- Codex trong sandbox cần `-c sandbox_workspace_write.network_access=true` (mở toàn bộ mạng).
-- Hook và guard chỉ có trên Claude Code (>= 2.1.295) và Antigravity. Agent khác chỉ bị ràng buộc khi gọi `wf`.
+- Paste the output of `wf guide` into the prompt, or tell the agent to run `wf guide`.
+- Give one step: the first line of the prompt is `Run wf brief r7k2/s3.1, report with --as "codex"`.
+- Codex in a sandbox needs `-c sandbox_workspace_write.network_access=true` (opens the whole network).
+- Hooks and guard exist only for Claude Code (>= 2.1.295) and Antigravity. Other agents are bound only when they call `wf`.
 
-## Gỡ
+## Remove
 
-Thoát app. `wf uninstall --project ~/code/shop`, `wf stop`, rồi xoá `~/Applications/stepgate.app`, `~/.local/bin/wf` và `~/.stepgate`.
+Quit the app. `wf uninstall --project ~/code/shop`, `wf stop`, then delete `~/Applications/stepgate.app`, `~/.local/bin/wf` and `~/.stepgate`.
 
-## Giới hạn
+## Limits
 
-Đây là cổng quy trình, không phải lớp bảo mật. Nó chặn agent làm tắt, không chặn agent cố phá: chương trình local nào cũng có thể giả câu trả lời hoặc sửa file, và guard chỉ so chữ trong lệnh.
+This is a process gate, not a security layer. It stops an agent that cuts corners, not one that wants to break it: any local program can fake an answer or edit the files, and the guard only compares the text of a command.

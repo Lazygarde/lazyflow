@@ -12,7 +12,7 @@ export const emptyProject = (project) => ({ v: PROTOCOL, id: projectId(project),
 export const rulesOf = (p) => p.rules.at(-1)?.rules ?? [];
 const ruleOf = (p, id) => {
   const rule = rulesOf(p).find((r) => r.id === id);
-  if (!rule) throw new WfError('E_NO_RULE', { rule: clip(id, 20) || '(trống)' });
+  if (!rule) throw new WfError('E_NO_RULE', { rule: clip(id, 20) || '(empty)' });
   return rule;
 };
 
@@ -75,14 +75,14 @@ export function ownerAct(p, { action, proposal: id, rule, text, note, to, memo }
   if (action === 'memo-keep') return touchMemo(p, memoOf(p, memo), now, 0).project;
   if (action === 'revert') {
     const old = p.rules.find((v) => v.n === to);
-    if (!old || old === p.rules.at(-1)) throw new WfError('E_NO_VERSION', { kind: 'luật', n: clip(to, 10) });
-    return withRules(p, old.rules, { why: `Chủ quay lại v${to}`, by: 'owner' }, now);
+    if (!old || old === p.rules.at(-1)) throw new WfError('E_NO_VERSION', { kind: 'rules', n: clip(to, 10) });
+    return withRules(p, old.rules, { why: `The owner went back to v${to}`, by: 'owner' }, now);
   }
-  if (!['add', 'change', 'drop'].includes(action)) throw new WfError('E_CMD', { what: clip(action, 20) || '(trống)' });
+  if (!['add', 'change', 'drop'].includes(action)) throw new WfError('E_CMD', { what: clip(action, 20) || '(empty)' });
   const wanted = action === 'drop' ? null : ruleText(p, text, action === 'change' ? rule : null);
   const old = action === 'add' ? null : ruleOf(p, rule);
   if (old && old.text === wanted) throw new WfError('E_RULE_SAME', { rule });
-  return withRules({ ...p, next: p.next + 1 }, changed(p, { action, rule, text: wanted }, `l${p.next}`), { why: 'Chủ sửa trên trang', by: 'owner' }, now);
+  return withRules({ ...p, next: p.next + 1 }, changed(p, { action, rule, text: wanted }, `l${p.next}`), { why: 'Changed by the owner', by: 'owner' }, now);
 }
 
 // ---- memos
@@ -94,7 +94,7 @@ export const isLive = (m, now) => expiresAt(m) > now;
 export const liveMemos = (p, now) => p.memos.filter((m) => isLive(m, now)).sort((a, b) => lastUse(b) - lastUse(a));
 const memoOf = (p, id) => {
   const memo = p.memos.find((m) => m.id === id);
-  if (!memo) throw new WfError('E_NO_MEMO', { memo: clip(id, 20) || '(trống)' });
+  if (!memo) throw new WfError('E_NO_MEMO', { memo: clip(id, 20) || '(empty)' });
   return memo;
 };
 
@@ -129,27 +129,27 @@ export function projectLines(p, now) {
   const rules = rulesOf(p);
   const memos = liveMemos(p, now);
   return [
-    ...(rules.length ? ['Luật dự án, chủ đã duyệt, phải theo. Luật không nới cổng duyệt hay guard:', ...rules.map((r) => `- ${r.text}`)] : []),
-    ...(memos.length ? [`Ghi nhớ từ phiên trước, chưa ai duyệt, kiểm lại trước khi tin. Mở bằng wf memo <id>: ${memos.slice(0, TITLES_MAX).map((m) => `${m.id} ${m.title}`).join('; ')}${memos.length > TITLES_MAX ? `; và ${memos.length - TITLES_MAX} mục, xem wf memo` : ''}`] : []),
+    ...(rules.length ? ['Project rules, approved by the owner, follow them. They never loosen a gate or the guard:', ...rules.map((r) => `- ${r.text}`)] : []),
+    ...(memos.length ? [`Memos of earlier sessions, approved by nobody, check before you trust one. Open with wf memo <id>: ${memos.slice(0, TITLES_MAX).map((m) => `${m.id} ${m.title}`).join('; ')}${memos.length > TITLES_MAX ? `; and ${memos.length - TITLES_MAX} more, see wf memo` : ''}`] : []),
   ];
 }
-const WORDS = { add: 'thêm', change: 'đổi', drop: 'bỏ' };
+const WORDS = { add: 'add', change: 'change', drop: 'drop' };
 const proposalLine = (x) => `${x.id} ${WORDS[x.action]}${x.rule ? ` ${x.rule}` : ''}${x.text ? `: ${x.text}` : `: ${x.was}`}`;
 /** `wf rule`. */
 export const ruleLines = (p) => {
   const lines = [
     ...rulesOf(p).map((r) => `${r.id} ${r.text}`),
-    ...p.proposals.filter((x) => x.status === 'open').map((x) => `chờ chủ duyệt ${proposalLine(x)}`),
-    ...p.proposals.filter((x) => x.status === 'refused').slice(-5).map((x) => `chủ từ chối ${proposalLine(x)} (${x.note})`),
+    ...p.proposals.filter((x) => x.status === 'open').map((x) => `waiting for the owner: ${proposalLine(x)}`),
+    ...p.proposals.filter((x) => x.status === 'refused').slice(-5).map((x) => `declined: ${proposalLine(x)} (${x.note})`),
   ];
-  return lines.length ? lines : ['chưa có luật nào'];
+  return lines.length ? lines : ['no rules yet'];
 };
 /** `wf memo`. */
 export const memoLines = (p, now) => {
   const memos = liveMemos(p, now);
-  return memos.length ? memos.map((m) => `${m.id} ${m.title}`) : ['chưa có ghi nhớ nào'];
+  return memos.length ? memos.map((m) => `${m.id} ${m.title}`) : ['no memos yet'];
 };
-export const proposedLine = (x) => `đã đề xuất ${proposalLine(x)}. Chủ duyệt mới có hiệu lực, cứ làm tiếp việc của bạn`;
+export const proposedLine = (x) => `proposed ${proposalLine(x)}. It counts once the owner approves; go on with your work`;
 
 /** For the page and the CLI. */
 export const projectView = (p) => ({ ...p, memos: p.memos.map((m) => ({ ...m, expiresAt: expiresAt(m) })) });

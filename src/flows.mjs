@@ -55,7 +55,7 @@ export function saveFlow(flow, { run, project, args, now }) {
   const before = (again ? flow.versions.at(-2) : current) ?? null;
   checkGates(before, args.steps);
   const texts = textCollector();
-  const why = before || args.why != null ? texts.text('why', args.why) : 'Bản đầu';
+  const why = before || args.why != null ? texts.text('why', args.why) : 'First version';
   const steps = inheritProof(parseSteps(args.steps, texts, before ? gatesOf(before.steps) : []), args.steps, before?.steps);
   for (const s of steps) {
     for (const [field, text] of [['title', s.title], ['accept', s.accept]]) {
@@ -79,7 +79,7 @@ export function revertFlow(flow, to, now) {
   const current = currentOf(flow);
   const old = flow.versions.find((v) => v.n === to);
   if (!old || old === current) throw new WfError('E_NO_VERSION', { kind: flow.kind, n: clip(to, 10) });
-  const why = clip(`Chủ quay lại v${to}, bỏ v${current.n}: ${current.why}`, LIMITS.why);
+  const why = clip(`The owner went back to v${to}, dropped v${current.n}: ${current.why}`, LIMITS.why);
   const version = { n: current.n + 1, steps: old.steps, why, run: null, at: now, by: 'owner' };
   return { ...flow, versions: [...flow.versions, version].slice(-FLOW_VERSIONS_MAX) };
 }
@@ -93,18 +93,18 @@ export function deviations(run, version) {
   if (version) {
     const known = new Set(version.steps.map((s) => s.id));
     const used = new Set(run.steps.map((s) => s.id));
-    for (const s of run.steps) if (!known.has(s.id)) out.push(`thêm ${s.id} "${s.title}"`);
+    for (const s of run.steps) if (!known.has(s.id)) out.push(`added ${s.id} "${s.title}"`);
     for (const s of version.steps) {
-      if (!used.has(s.id)) out.push(`bỏ ${s.id} "${s.title}"`);
+      if (!used.has(s.id)) out.push(`dropped ${s.id} "${s.title}"`);
       else {
         const did = run.steps.find((x) => x.id === s.id);
         const lost = s.proof.filter((kind) => !did.proof.includes(kind));
-        if (s.accept && !did.accept) out.push(`bỏ "đạt khi" của ${s.id}: ${s.accept}`);
-        if (lost.length) out.push(`bỏ bằng chứng của ${s.id}: ${lost.join(', ')}`);
+        if (s.accept && !did.accept) out.push(`dropped "done when" of ${s.id}: ${s.accept}`);
+        if (lost.length) out.push(`dropped evidence of ${s.id}: ${lost.join(', ')}`);
       }
     }
   }
-  const said = { fail: 'lỗi', skip: 'bỏ qua', retry: 'làm lại', stale: 'duyệt hết hiệu lực', reopen: 'chủ mở lại' };
+  const said = { fail: 'failed', skip: 'skipped', retry: 'done again', stale: 'approval expired', reopen: 'reopened by the owner' };
   for (const ev of run.events) {
     if (said[ev.type]) out.push(`${said[ev.type]} ${ev.step} "${title(ev.step)}"${ev.text ? `: ${ev.text}` : ''}`);
     if (ev.type !== 'answer') continue;
@@ -112,11 +112,11 @@ export function deviations(run, version) {
     const label = d.options[d.answer.option]?.label;
     // A plain approval is the normal way of a gate, not a deviation.
     if (d.kind === 'ask' || d.answer.option !== 0 || d.answer.note) {
-      out.push(`chủ chốt ${ev.step}: ${d.q} ${[label, d.answer.note].filter(Boolean).join(', dặn: ')}`);
+      out.push(`the owner decided ${ev.step}: ${d.q} ${[label, d.answer.note].filter(Boolean).join(', note: ')}`);
     }
   }
   if (out.length <= DEVIATIONS_MAX) return out;
-  return [...out.slice(0, DEVIATIONS_MAX - 1), `và ${out.length - DEVIATIONS_MAX + 1} điều khác, xem trang web`];
+  return [...out.slice(0, DEVIATIONS_MAX - 1), `and ${out.length - DEVIATIONS_MAX + 1} more, see the page`];
 }
 
 /** `wf finish` without a verdict: the facts and the ways to go on. `flow` = the stored flow now; a parallel run may have made it. */
@@ -127,16 +127,16 @@ function verdictError(run, version, flow) {
   return new WfError('E_FLOW_END', {
     run: run.id, kind,
     more: [
-      ...(facts.length ? ['Khác biệt lần này:', ...facts.map((x) => `- ${x}`)] : ['Lần này không có gì khác.']),
+      ...(facts.length ? ['Different this time:', ...facts.map((x) => `- ${x}`)] : ['Nothing was different this time.']),
       ...(flow ? [
-        `Giữ nguyên (mặc định): wf finish ${run.id} --keep`,
-        `Có bài học đúng cho mọi lần sau: wf flow "${kind}" xem bản hiện tại, rồi wf flow save ${run.id} ${file}`,
+        `Keep it as it is (default): wf finish ${run.id} --keep`,
+        `A lesson that holds for every later time: wf flow "${kind}" shows the current version, then wf flow save ${run.id} ${file}`,
       ] : [
-        `Lưu cho lần sau: wf flow save ${run.id} ${file}`,
-        `Việc không lặp lại: wf finish ${run.id} --no-flow "lý do"`,
+        `Save it for next time: wf flow save ${run.id} ${file}`,
+        `A job that will not come back: wf finish ${run.id} --no-flow "reason"`,
       ]),
-      'steps viết cho mọi việc cùng loại: giữ id, bỏ tên lỗi, phiên bản, commit của việc này.',
-      `Đúng cho mọi loại việc: wf rule add ${run.id} "luật" --why "..." (chủ duyệt). Sự thật tốn công mới biết: wf memo add ${run.id} "tên" "nội dung".`,
+      'Write the steps for every job of this kind: keep the ids, leave out the bug name, version and commits of this job.',
+      `True for every kind of job: wf rule add ${run.id} "rule" --why "..." (the owner approves). A fact that took work to find: wf memo add ${run.id} "title" "text".`,
     ],
   });
 }

@@ -169,9 +169,9 @@ export function statusLines(run) {
       const { ready, waiting } = derived.get(s.id);
       const state = s.status === 'pending' ? (waiting && 'waiting') || (ready && 'ready') || s.status : s.status;
       const again = reopenReason(run, s);
-      return `${s.id}.${s.try} ${state} "${s.title}"${s.status === 'failed' ? `: ${s.reason}` : ''}${again ? `, chủ mở lại vì: ${again}` : ''}`;
+      return `${s.id}.${s.try} ${state} "${s.title}"${s.status === 'failed' ? `: ${s.reason}` : ''}${again ? `, the owner reopened it: ${again}` : ''}`;
     }),
-    ...run.decisions.filter((d) => d.status === 'open').map((d) => `chờ chốt: ${d.id} ${d.q}`),
+    ...run.decisions.filter((d) => d.status === 'open').map((d) => `open question: ${d.id} ${d.q}`),
   ];
 }
 
@@ -182,27 +182,27 @@ export function briefLines(run, text, as, known = []) {
   if (!step) throw new WfError('E_NO_STEP', { ref: text, run: run.id });
   const full = formatRef({ run: run.id, step: step.id, try: step.try });
   if (ref.try !== null && ref.try !== step.try) throw new WfError('E_OLD_TRY', { ref: text, current: full });
-  const name = as === undefined ? '<tên>' : `"${checkText('agentName', as)}"`;
+  const name = as === undefined ? '<name>' : `"${checkText('agentName', as)}"`;
   const deps = step.deps.map((id) => run.steps.find((s) => s.id === id));
   const near = [step.id, ...step.deps];
-  const said = ({ answer, options }) => [options[answer.option]?.label, answer.note].filter(Boolean).join(', dặn: ');
+  const said = ({ answer, options }) => [options[answer.option]?.label, answer.note].filter(Boolean).join(', note: ');
   return [
-    `Việc: ${full} ${step.title}`,
-    ...(step.accept ? [`Đạt khi: ${step.accept}`] : []),
-    ...(step.proof.length && proofGap(run, step) ? [`Cần: ${proofGap(run, step)}`] : []),
-    ...(reopenReason(run, step) ? [`Chủ mở lại vì: ${reopenReason(run, step)}`] : []),
-    `Mục tiêu: ${run.goal}`,
-    ...deps.filter((d) => d.status === 'done').map((d) => `Đã có ${d.id}: ${d.note} (${d.evidence})`),
-    ...run.decisions.filter((d) => d.kind === 'ask' && d.status === 'answered' && near.includes(d.step)).map((d) => `Đã chốt: ${d.q} ${said(d)}`),
+    `Task: ${full} ${step.title}`,
+    ...(step.accept ? [`Done when: ${step.accept}`] : []),
+    ...(step.proof.length && proofGap(run, step) ? [`Needs: ${proofGap(run, step)}`] : []),
+    ...(reopenReason(run, step) ? [`The owner reopened it: ${reopenReason(run, step)}`] : []),
+    `Goal: ${run.goal}`,
+    ...deps.filter((d) => d.status === 'done').map((d) => `Done before, ${d.id}: ${d.note} (${d.evidence})`),
+    ...run.decisions.filter((d) => d.kind === 'ask' && d.status === 'answered' && near.includes(d.step)).map((d) => `Decided: ${d.q} ${said(d)}`),
     ...known,
-    'Làm bước này tới khi xong, không làm bước khác. Báo cho chủ xem:',
-    `- nhận việc: wf agent ${full} start --as ${name}`,
-    `- mỗi khi đổi việc: wf agent ${full} doing "đang làm gì" --as ${name}`,
-    `- có kết quả: wf note ${full} "kết quả, số đo" --as ${name}`,
-    `- bằng chứng: wf run ${full} -- <lệnh kiểm>; ảnh, log: wf note ${full} "..." --file <file>`,
-    `- xong: wf agent ${full} done --as ${name} (hỏng: fail)`,
-    `Cần chủ chọn: wf ask ${full} -f <file>. Không gọi wf done: người giao kiểm rồi đóng bước.`,
-    `Giới hạn: doing ${LIMITS.doing}, note ${LIMITS.note} ký tự, một dòng.`,
+    'Do this step until it is done, and no other step. Report, in English, for the owner to see:',
+    `- take the task: wf agent ${full} start --as ${name}`,
+    `- each time you turn to something else: wf agent ${full} doing "what you are doing" --as ${name}`,
+    `- a result: wf note ${full} "result, numbers" --as ${name}`,
+    `- evidence: wf run ${full} -- <check>; picture, log: wf note ${full} "..." --file <file>`,
+    `- done: wf agent ${full} done --as ${name} (broken: fail)`,
+    `The owner must choose: wf ask ${full} -f <file>. Do not call wf done: whoever gave you the task checks it and closes the step.`,
+    `Limits: doing ${LIMITS.doing}, note ${LIMITS.note} characters, one line.`,
   ];
 }
 
@@ -220,11 +220,11 @@ export function runningRef(run, text) {
 }
 
 export const fileLine = (f) => (f.source === 'run'
-  ? `đã ghi ${f.id}: ${f.cmd}, thoát ${f.exit}, ${Math.round(f.ms / 1000)} s`
-  : `đã nộp ${f.id}: ${f.name}${f.old ? ', cảnh báo: file có trước khi bước bắt đầu' : ''}`);
+  ? `recorded ${f.id}: ${f.cmd}, exit ${f.exit}, ${Math.round(f.ms / 1000)} s`
+  : `handed in ${f.id}: ${f.name}${f.old ? ', warning: the file is older than the start of the step' : ''}`);
 
 export function waitLines({ decision: { id, status, answer, options } }) {
-  if (status === 'open') return [`${id} chưa chốt`];
-  if (answer.option === null) return [`${id} chủ trả lời: ${answer.note}`];
-  return [`${id} chủ chọn ${answer.option}: ${options[answer.option].label}`, ...(answer.note ? [`dặn: ${answer.note}`] : [])];
+  if (status === 'open') return [`${id} not answered yet`];
+  if (answer.option === null) return [`${id} the owner answered: ${answer.note}`];
+  return [`${id} the owner chose ${answer.option}: ${options[answer.option].label}`, ...(answer.note ? [`note: ${answer.note}`] : [])];
 }

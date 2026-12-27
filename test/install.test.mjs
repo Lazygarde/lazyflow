@@ -56,27 +56,27 @@ test('fresh project: exact entries, no guard, skill copied', async () => {
   } });
   assert.ok(existsSync(hook('event').args[0]));
   assert.equal(readFileSync(p.skill, 'utf8'), readFileSync(join(root, 'skill/SKILL.md'), 'utf8'));
-  assert.match(out, /guard: tắt.*\.stepgate\.json.*wf install/);
+  assert.match(out, /guard: off.*\.stepgate\.json.*wf install/);
   assert.match(out, /ln -s .*\/bin\/wf\.mjs ~\/\.local\/bin\/wf/);
   assert.ok(!existsSync(join(p.home, '.claude')) && !existsSync(join(p.home, '.local')));
   assert.deepEqual(readdirSync(join(p.project, '.claude')).sort(), ['settings.local.json', 'skills'], 'no temp file left');
 
   const before = readFileSync(p.settings, 'utf8');
   const again = await p.in({ yes: false });
-  assert.match(again, /^đã cài rồi\n/);
-  assert.match(again, /guard: tắt/);
+  assert.match(again, /^already installed\n/);
+  assert.match(again, /guard: off/);
   assert.equal(readFileSync(p.settings, 'utf8'), before);
   await p.un();
   assert.ok(!existsSync(join(p.project, '.claude')), 'nothing of ours is left');
-  assert.match(await p.un({ yes: false }), /chưa cài/);
+  assert.match(await p.un({ yes: false }), /not installed/);
 });
 
 test('guard entry follows .stepgate.json', async () => {
   const p = make({ '.stepgate.json': { guard: ['deploy'] } });
   const file = join(p.project, '.stepgate.json');
-  assert.match(await p.in(), /guard: bật, 1 regex/);
+  assert.match(await p.in(), /guard: on, 1 regex/);
   assert.deepEqual(p.read().hooks.PreToolUse[1], guardEntry);
-  assert.match(await p.in(), /^đã cài rồi/);
+  assert.match(await p.in(), /^already installed/);
 
   writeFileSync(file, '{"guard": ["("]}');
   const kept = readFileSync(p.settings, 'utf8');
@@ -85,7 +85,7 @@ test('guard entry follows .stepgate.json', async () => {
 
   for (const off of ['{"guard": []}', '{}', null]) {
     if (off === null) rmSync(file); else writeFileSync(file, off);
-    assert.match(await p.in(), /guard: tắt/);
+    assert.match(await p.in(), /guard: off/);
     assert.ok(!JSON.stringify(p.read()).includes('"guard"'));
     writeFileSync(file, '{"guard": ["deploy"]}');
     await p.in();
@@ -120,7 +120,7 @@ test('manual edits after install survive a second install and uninstall', async 
   s.hooks.Stop.push({ hooks: [mine] });
   s.model = 'opus';
   writeFileSync(p.settings, JSON.stringify(s));
-  assert.match(await p.in(), /^đã cài rồi/);
+  assert.match(await p.in(), /^already installed/);
 
   const broken = p.read();
   broken.hooks.PostToolUse[0].hooks[0].args[0] = '/old/place/src/hook-client.mjs';
@@ -161,7 +161,7 @@ test('confirmation', async () => {
   await assert.rejects(p.in({ yes: false }), code('E_CONFIRM'));
   for (const no of ['n\n', '\n', '']) await assert.rejects(p.in({ yes: false, stdin: tty(no) }), code('E_CONFIRM'));
   assert.ok(!existsSync(join(p.project, '.claude')));
-  assert.match(await p.in({ yes: false, stdin: tty('y\n') }), /Ghi\? \(y\/N\)/);
+  assert.match(await p.in({ yes: false, stdin: tty('y\n') }), /Write\? \(y\/N\)/);
   await assert.rejects(p.un({ yes: false }), code('E_CONFIRM'));
   assert.ok(existsSync(p.settings));
 });

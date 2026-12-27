@@ -82,7 +82,7 @@ export const TAIL_LINES = 6; // last lines of a text file, shown on the page
 export const WAIT_MAX_S = 25; // one long poll
 export const SSE_PING_MS = 15000;
 export const START_WAIT_MS = 5000; // CLI waits this long for a server it started
-export const SILENT_MS = 300000; // UI shows "im N phút"
+export const SILENT_MS = 300000; // UI shows "quiet for N min"
 export const HOOK_TIMEOUT_S = 3; // in settings.local.json
 export const HOOK_DEADLINE_MS = 2000; // the client's own limit, below HOOK_TIMEOUT_S
 export const HELD_MS = 300000; // unknown agent ids are kept this long
@@ -110,12 +110,12 @@ export const SKILL_MARK = '<!-- stepgate -->'; // a line of skill/SKILL.md: this
 export const HOOK_FILE = 'src/hook-client.mjs'; // a settings hook is ours when args[0] ends with '/' + this
 
 export const LABELS = Object.freeze({
-  run: Object.freeze({ active: 'Đang chạy', done: 'Xong', cancelled: 'Đã huỷ' }),
-  step: Object.freeze({ pending: 'Chưa tới', running: 'Đang làm', done: 'Xong', failed: 'Lỗi', skipped: 'Bỏ qua' }),
-  ready: 'Làm được',
-  waiting: 'Chờ bạn',
-  agent: Object.freeze({ running: 'Đang làm', done: 'Xong', failed: 'Lỗi', lost: 'Mất dấu' }),
-  proof: Object.freeze({ log: 'Log lệnh', image: 'Ảnh chụp' }),
+  run: Object.freeze({ active: 'Running', done: 'Done', cancelled: 'Cancelled' }),
+  step: Object.freeze({ pending: 'Upcoming', running: 'Working', done: 'Done', failed: 'Failed', skipped: 'Skipped' }),
+  ready: 'Ready',
+  waiting: 'Waiting for you',
+  agent: Object.freeze({ running: 'Working', done: 'Done', failed: 'Failed', lost: 'Lost' }),
+  proof: Object.freeze({ log: 'Command log', image: 'Screenshot' }),
 });
 
 const permit = (yes, yesEffect, no, noEffect) => Object.freeze([
@@ -123,23 +123,23 @@ const permit = (yes, yesEffect, no, noEffect) => Object.freeze([
   Object.freeze({ label: no, effect: noEffect }),
 ]);
 export const PERMIT_OPTIONS = Object.freeze({
-  gate: permit('Duyệt', 'Agent được làm bước này', 'Không', 'Agent phải sửa rồi xin lại'),
-  skip: permit('Cho bỏ qua', 'Bước này không làm nữa', 'Không', 'Agent phải làm bước này'),
-  retry: permit('Cho làm lại', 'Thêm một lần thử', 'Không', 'Agent phải tìm cách khác'),
+  gate: permit('Approve', 'The agent may do this step', 'Decline', 'The agent fixes it and asks again'),
+  skip: permit('Allow skip', 'This step is not done', 'Decline', 'The agent must do this step'),
+  retry: permit('Allow retry', 'One more try', 'Decline', 'The agent finds another way'),
 });
 export const permitQuestion = (kind, title, nextTry) => ({
-  gate: `Cho làm "${title}"?`,
-  skip: `Cho bỏ qua "${title}"?`,
-  retry: `Cho làm lại "${title}", lần ${nextTry}?`,
+  gate: `Allow "${title}"?`,
+  skip: `Skip "${title}"?`,
+  retry: `Try "${title}" again, try ${nextTry}?`,
 })[kind];
 export const PERMIT_WHY = Object.freeze({
-  gate: 'Bước này cần bạn duyệt trước khi làm',
-  retry: `Đã làm từ ${MAX_FREE_TRIES} lần`,
+  gate: 'This step needs your approval first',
+  retry: `Tried ${MAX_FREE_TRIES} times or more`,
 }); // used when the agent gave no text; skip always has a reason
 
 export const FLOW_VERDICTS = Object.freeze(['saved', 'keep', 'none']); // run.flow.verdict, null while undecided
 export const PROOF_KINDS = Object.freeze(['log', 'image']); // step.proof: recorded by `wf run`; a picture
-export const PROOF_LABELS = Object.freeze({ log: 'log lệnh (wf run)', image: 'ảnh chụp (--file)' });
+export const PROOF_LABELS = Object.freeze({ log: 'a command log (wf run)', image: 'a screenshot (--file)' });
 export const FILE_SOURCES = Object.freeze(['run', 'file']); // recorded by `wf run`, or handed in by the agent
 export const DIFF_SOURCE = 'diff'; // taken by the server when a gate is asked; not evidence of the agent
 export const RUN_ID_RE = /^r[0-9a-z]{3,5}$/;
@@ -148,7 +148,7 @@ export const DECISION_ID_RE = /^(r[0-9a-z]{3,5})-d([1-9]\d*)$/; // group 1 = run
 export const AGENT_ID_RE = /^a[1-9]\d*$/; // unique inside one run
 export const FILE_ID_RE = /^f[1-9]\d*$/; // unique inside one run
 export const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
-// Titles that force gate: true. Test only on NFC text. \b does not work next to "á".
+// Titles that force gate: true. Test only on NFC text. \b does not work next to "á". Both languages: a gate must not depend on the language of the title.
 export const GATE_RE = /(?<![\p{L}\p{N}])(?:prod|production|publish|release|migrate|delete|xoá|xóa|phát\s+hành)(?![\p{L}\p{N}])/iu;
 /** `Fix bug`, `fix-bug` and `fixbug` are one kind of job. */
 export const flowKey = (kind) => {
@@ -157,7 +157,7 @@ export const flowKey = (kind) => {
 };
 // Facts of one job that must not enter a flow: versions, issue numbers, commits, file:line, test counts.
 export const FLOW_DETAIL_RE = /(?<![\p{L}\p{N}.])(?:v\d+(?:\.\d+)+|v\d{2,}|\d+\.\d+\.\d+|(?:alpha|beta|rc)[.-]?\d+|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,40}|\d{2,}\/\d{2,}|[\w./-]+\.\w+:\d+)(?![\p{L}\p{N}])|#\d+/iu;
-// Agent tool description: "[r7k2/s3.2] Tên ngắn" -> group 1 = ref, group 2 = agent name.
+// Agent tool description: "[r7k2/s3.2] Short name" -> group 1 = ref, group 2 = agent name.
 export const AGENT_REF_RE = /^\[([^\]\s]+)\]\s*(.*)$/u;
 // One plain wf command that only reports: never blocked by the Bash guard. `wf run` is not one, it runs what follows.
 export const WF_ONLY_RE = /^[ \t]*wf[ \t]+(?:new|plan|take|start|note|done|fail|skip|retry|agent|ask|wait|status|brief|finish|cancel|flow|rule|memo|ui|guide)(?:[ \t][^;&|`$<>()\n\r]*)?$/;
@@ -168,90 +168,90 @@ const e = (exit, http, message) => Object.freeze({ exit, http, message });
 // {name} is filled from the params of WfError.
 export const ERRORS = Object.freeze({
   // input
-  E_USAGE: e(2, 400, '{what}: sai cách gọi, xem wf --help'),
-  E_JSON: e(2, 400, 'JSON hỏng: {what}'),
-  E_CMD: e(2, 400, '{what}: không có lệnh này'),
-  E_TYPE: e(2, 400, '{field}: sai kiểu, cần {need}'),
-  E_EMPTY: e(2, 400, '{field}: đang trống, phải viết'),
-  E_LINE: e(2, 400, '{field}: chỉ một dòng, bỏ ký tự điều khiển'),
-  E_LONG: e(2, 400, '{field} {length}/{limit}: viết lại ngắn hơn'),
-  E_COUNT: e(2, 400, '{field}: có {length}, cần {min}-{max}'),
-  E_ID: e(2, 400, '{what}: id sai, bắt đầu bằng a-z, chỉ a-z 0-9 _ -, tối đa 16'),
-  E_REF: e(2, 400, '{what}: ref sai, viết như r7k2/s3.2'),
-  E_NEED_TRY: e(2, 400, '{ref}: thiếu số lần, dùng {current}'),
-  E_OPTION: e(2, 400, '{what}: chọn một số từ 0 đến {max}'),
-  E_DUP: e(2, 400, '{what}: id trùng, đổi id'),
-  E_DEP: e(2, 400, '{step}: không có bước {dep}'),
-  E_CYCLE: e(2, 400, '{what}: các bước chờ vòng tròn, bỏ một deps'),
+  E_USAGE: e(2, 400, '{what}: wrong call, see wf --help'),
+  E_JSON: e(2, 400, 'bad JSON: {what}'),
+  E_CMD: e(2, 400, '{what}: no such command'),
+  E_TYPE: e(2, 400, '{field}: wrong type, needs {need}'),
+  E_EMPTY: e(2, 400, '{field}: is empty, write it'),
+  E_LINE: e(2, 400, '{field}: one line only, no control characters'),
+  E_LONG: e(2, 400, '{field} {length}/{limit}: rewrite it shorter'),
+  E_COUNT: e(2, 400, '{field}: has {length}, needs {min}-{max}'),
+  E_ID: e(2, 400, '{what}: bad id, start with a-z, only a-z 0-9 _ -, at most 16'),
+  E_REF: e(2, 400, '{what}: bad ref, write it like r7k2/s3.2'),
+  E_NEED_TRY: e(2, 400, '{ref}: the try is missing, use {current}'),
+  E_OPTION: e(2, 400, '{what}: choose a number from 0 to {max}'),
+  E_DUP: e(2, 400, '{what}: duplicate id, change it'),
+  E_DEP: e(2, 400, '{step}: there is no step {dep}'),
+  E_CYCLE: e(2, 400, '{what}: the steps wait in a circle, drop one of the deps'),
   // not found
-  E_NO_RUN: e(2, 404, '{run}: không có run này, xem wf status'),
-  E_NO_STEP: e(2, 404, '{ref}: không có bước này, xem wf status {run}'),
-  E_NO_DECISION: e(2, 404, '{decision}: không có câu hỏi này'),
-  E_NO_AGENT: e(2, 404, '{ref}: không có agent "{agent}" đang chạy'),
-  E_NO_FLOW: e(2, 404, '{kind}: chưa có flow, xem wf flow'),
-  E_NO_VERSION: e(2, 404, '{kind}: không quay lại được bản v{n}'),
-  E_NO_FILE: e(2, 404, '{file}: không có file này, hoặc đã dọn'),
-  E_ROUTE: e(2, 404, '{what}: không có đường dẫn này'),
+  E_NO_RUN: e(2, 404, '{run}: no such run, see wf status'),
+  E_NO_STEP: e(2, 404, '{ref}: no such step, see wf status {run}'),
+  E_NO_DECISION: e(2, 404, '{decision}: no such question'),
+  E_NO_AGENT: e(2, 404, '{ref}: no agent "{agent}" is running'),
+  E_NO_FLOW: e(2, 404, '{kind}: no flow yet, see wf flow'),
+  E_NO_VERSION: e(2, 404, '{kind}: cannot go back to v{n}'),
+  E_NO_FILE: e(2, 404, '{file}: no such file, or it was cleaned up'),
+  E_ROUTE: e(2, 404, '{what}: no such path'),
   // rules
-  E_RUN_CLOSED: e(2, 409, '{run}: đã đóng, tạo run mới bằng wf new'),
-  E_OLD_TRY: e(2, 409, '{ref}: lần cũ, bước đang ở {current}'),
-  E_STATE: e(2, 409, '{ref}: đang {status}, cần {need}'),
-  E_DEPS: e(2, 409, '{ref}: phải xong {deps} trước'),
-  E_OPEN: e(2, 409, '{ref}: {decision} chưa được chốt, chạy wf wait {decision}'),
-  E_NEED_NOTE: e(2, 409, '{ref}: chủ đã từ chối {decision}, thêm {flag} nói đã đổi gì'),
-  E_STALE: e(2, 409, '{ref}: duyệt hết hiệu lực, code đã đổi sau khi xin ({what}). wf retry bước hết đúng, hoặc kiểm bản mới rồi wf start với --note mới'),
-  E_PROOF: e(2, 409, '{ref}: còn thiếu {missing}. Lệnh: wf run {ref} -- <lệnh>. Ảnh, log có sẵn: wf done ... --file <file>'),
-  E_FILES: e(2, 409, '{ref}: đã đủ {max} file bằng chứng, wf done được rồi'),
-  E_BUSY: e(2, 409, '{ref}: bước sau {step} đang chạy, chờ xong hoặc wf fail trước'),
-  E_UNFINISHED: e(2, 409, '{run}: còn {steps}, làm xong hoặc wf cancel'),
-  E_REV: e(2, 409, '{run}: plan đang ở rev {rev}, xem wf status {run} rồi sửa lại'),
-  E_LOCKED: e(2, 409, '{step}: đã chạy, không sửa và không bỏ được'),
-  E_GATE_KEPT: e(2, 409, '{step}: là cổng duyệt, không bỏ được'),
-  E_ID_USED: e(2, 409, '{step}: id đã bỏ, dùng id mới'),
-  E_REASON: e(2, 400, '{decision}: từ chối phải kèm lý do, agent dựa vào đó để sửa'),
-  E_ANSWERED: e(2, 409, '{decision}: đã chốt rồi'),
-  E_VOID: e(2, 409, '{decision}: đã huỷ, xem wf status {run}'),
-  E_FLOW: e(2, 409, '{kind}: đã có flow v{n}. Chỉnh JSON dưới cho việc này, giữ id bước, rồi wf new lại'),
-  E_FLOW_KIND: e(2, 409, '{kind}: chưa có flow. Đã có: {kinds}. Cùng loại thì dùng kind đó, loại mới thì thêm "flow": "new"'),
-  E_FLOW_GATE: e(2, 409, '{steps}: cổng duyệt của flow, phải giữ. Việc này không cần thì wf skip, chủ chốt'),
-  E_FLOW_BASE: e(2, 409, '{kind}: flow đang ở v{n}. Gộp vào JSON dưới, rồi lưu lại với "base": {n}'),
-  E_FLOW_SAME: e(2, 409, '{kind}: giống hệt v{n}, dùng wf finish {run} --keep'),
-  E_FLOW_DETAIL: e(2, 400, '{field}: "{what}" là chi tiết của một việc, viết chung cho mọi lần'),
-  E_FLOW_END: e(2, 409, '{run}: chốt flow {kind} rồi mới đóng'),
-  E_NO_RULE: e(2, 404, '{rule}: không có luật này, xem wf rule'),
-  E_RULE_SAME: e(2, 409, '{rule}: đã có luật y vậy'),
-  E_RULE_FULL: e(2, 409, 'đã đủ {max} luật: đề xuất đổi hoặc bỏ một luật cũ'),
-  E_RULE_WAIT: e(2, 409, '{count} đề xuất đang chờ chủ: đợi chốt rồi đề xuất tiếp'),
-  E_RULE_REFUSED: e(2, 409, '{proposal}: chủ đã từ chối đề xuất y vậy ({note})'),
-  E_NO_PROPOSAL: e(2, 404, '{proposal}: không có đề xuất này, hoặc đã chốt'),
-  E_NO_MEMO: e(2, 404, '{memo}: không có ghi nhớ này, xem wf memo'),
-  E_MEMO_FULL: e(2, 409, 'đã đủ {max} ghi nhớ: gộp lại, hoặc bỏ mục hết đúng bằng wf memo drop'),
-  E_SECRET: e(2, 400, '{field}: có khoá hoặc mật khẩu, viết lại không có nó'),
+  E_RUN_CLOSED: e(2, 409, '{run}: is closed, make a new run with wf new'),
+  E_OLD_TRY: e(2, 409, '{ref}: old try, the step is at {current}'),
+  E_STATE: e(2, 409, '{ref}: is {status}, needs {need}'),
+  E_DEPS: e(2, 409, '{ref}: finish {deps} first'),
+  E_OPEN: e(2, 409, '{ref}: {decision} is not answered yet, run wf wait {decision}'),
+  E_NEED_NOTE: e(2, 409, '{ref}: the owner declined {decision}, add {flag} and say what changed'),
+  E_STALE: e(2, 409, '{ref}: the approval expired, the code changed after you asked ({what}). wf retry the step that is no longer true, or check the new version and wf start with a new --note'),
+  E_PROOF: e(2, 409, '{ref}: still needs {missing}. Command: wf run {ref} -- <command>. A picture or log you have: wf done ... --file <file>'),
+  E_FILES: e(2, 409, '{ref}: has all {max} evidence files, wf done works now'),
+  E_BUSY: e(2, 409, '{ref}: later step {step} is running, wait for it or wf fail it first'),
+  E_UNFINISHED: e(2, 409, '{run}: {steps} left, finish them or wf cancel'),
+  E_REV: e(2, 409, '{run}: the plan is at rev {rev}, see wf status {run} and edit again'),
+  E_LOCKED: e(2, 409, '{step}: has run, it cannot be changed or dropped'),
+  E_GATE_KEPT: e(2, 409, '{step}: is a gate, it cannot be dropped'),
+  E_ID_USED: e(2, 409, '{step}: this id was dropped, use a new one'),
+  E_REASON: e(2, 400, '{decision}: declining needs a reason, the agent works from it'),
+  E_ANSWERED: e(2, 409, '{decision}: already answered'),
+  E_VOID: e(2, 409, '{decision}: no longer asked, see wf status {run}'),
+  E_FLOW: e(2, 409, '{kind}: has flow v{n}. Adapt the JSON below to this job, keep the step ids, then wf new again'),
+  E_FLOW_KIND: e(2, 409, '{kind}: no flow yet. There are: {kinds}. Same kind of job: use that kind. A new kind: add "flow": "new"'),
+  E_FLOW_GATE: e(2, 409, '{steps}: gate of the flow, keep it. Not needed this time: wf skip, the owner decides'),
+  E_FLOW_BASE: e(2, 409, '{kind}: the flow is at v{n}. Merge into the JSON below, then save with "base": {n}'),
+  E_FLOW_SAME: e(2, 409, '{kind}: same as v{n}, use wf finish {run} --keep'),
+  E_FLOW_DETAIL: e(2, 400, '{field}: "{what}" is a detail of one job, write it for every time'),
+  E_FLOW_END: e(2, 409, '{run}: settle flow {kind} before you close'),
+  E_NO_RULE: e(2, 404, '{rule}: no such rule, see wf rule'),
+  E_RULE_SAME: e(2, 409, '{rule}: this rule exists already'),
+  E_RULE_FULL: e(2, 409, '{max} rules is the limit: propose to change or drop an old one'),
+  E_RULE_WAIT: e(2, 409, '{count} proposals wait for the owner: propose more after they are answered'),
+  E_RULE_REFUSED: e(2, 409, '{proposal}: the owner declined the same proposal ({note})'),
+  E_NO_PROPOSAL: e(2, 404, '{proposal}: no such proposal, or it is answered'),
+  E_NO_MEMO: e(2, 404, '{memo}: no such memo, see wf memo'),
+  E_MEMO_FULL: e(2, 409, '{max} memos is the limit: merge some, or drop what is no longer true with wf memo drop'),
+  E_SECRET: e(2, 400, '{field}: holds a key or password, write it without'),
   // hooks and install
-  E_AGENT_REF: e(2, 409, 'mô tả agent phải là "[{ref}] Tên ngắn"'),
-  E_AGENT_NAME: e(2, 409, '{ref}: đang có agent "{agent}", đặt tên khác'),
-  E_GUARD: e(2, 409, 'lệnh bị chặn bởi /{pattern}/: chạy wf start <bước cổng duyệt> bằng lệnh riêng trước (phiên mới: wf take <run> đã)'),
-  E_GUARD_STEP: e(2, 409, 'lệnh bị chặn bởi /{pattern}/: chỉ mở khi bước cổng có tên khớp /{step}/ đang chạy. Tới bước đó thì wf start nó bằng lệnh riêng trước (phiên mới: wf take <run> đã)'),
-  E_GUARD_DOWN: e(2, 503, 'lệnh bị chặn bởi /{pattern}/: không hỏi được server, chạy wf status rồi thử lại'),
-  E_GUARD_CONFIG: e(2, 409, '.stepgate.json hỏng: {what}. Sửa file rồi thử lại'),
-  E_SETTINGS: e(2, 409, '{file}: JSON hỏng, sửa tay rồi chạy lại'),
-  E_SKILL: e(2, 409, '{file}: đã có skill khác tên wf, đổi tên nó trước'),
-  E_CONFIRM: e(2, 409, 'chưa ghi gì: xem lại rồi thêm --yes'),
+  E_AGENT_REF: e(2, 409, 'the agent description must be "[{ref}] Short name"'),
+  E_AGENT_NAME: e(2, 409, '{ref}: agent "{agent}" is running, choose another name'),
+  E_GUARD: e(2, 409, 'command blocked by /{pattern}/: first run wf start <gate step> as its own command (new session: wf take <run> before that)'),
+  E_GUARD_STEP: e(2, 409, 'command blocked by /{pattern}/: opens only while a gate step whose title matches /{step}/ runs. At that step, first wf start it as its own command (new session: wf take <run> before that)'),
+  E_GUARD_DOWN: e(2, 503, 'command blocked by /{pattern}/: the server does not answer, run wf status and try again'),
+  E_GUARD_CONFIG: e(2, 409, '.stepgate.json is broken: {what}. Fix the file and try again'),
+  E_SETTINGS: e(2, 409, '{file}: bad JSON, fix it by hand and run again'),
+  E_SKILL: e(2, 409, '{file}: another skill is named wf, rename it first'),
+  E_CONFIRM: e(2, 409, 'nothing written: check it, then add --yes'),
   // HTTP
-  E_HOST: e(2, 403, 'Host lạ'),
-  E_ORIGIN: e(2, 403, 'Origin lạ'),
-  E_HEADER: e(2, 403, 'cần Content-Type application/json và X-Stepgate: 1'),
-  E_OWNER: e(2, 403, 'chỉ chủ làm được, trên trang web'),
-  E_FILE_BIG: e(2, 413, '{file}: quá {max} MB, nộp bản nhỏ hơn'),
-  E_BODY: e(2, 413, 'nội dung quá lớn'),
+  E_HOST: e(2, 403, 'unknown Host'),
+  E_ORIGIN: e(2, 403, 'unknown Origin'),
+  E_HEADER: e(2, 403, 'needs Content-Type application/json and X-Stepgate: 1'),
+  E_OWNER: e(2, 403, 'only the owner can do this, on the page'),
+  E_FILE_BIG: e(2, 413, '{file}: over {max} MB, hand in a smaller one'),
+  E_BODY: e(2, 413, 'the body is too large'),
   // server
-  E_DOWN: e(4, 503, 'không mở được server: chạy wf serve ở terminal ngoài sandbox, xem {log}'),
-  E_SANDBOX: e(4, 503, 'sandbox chặn mạng. Codex: thêm -c sandbox_workspace_write.network_access=true (mở toàn bộ mạng)'),
-  E_PORT: e(4, 503, 'cổng {port} do chương trình khác giữ: đặt WF_PORT khác'),
-  E_HOME: e(4, 503, 'server đang dùng {home}: đặt WF_HOME giống vậy hoặc đổi WF_PORT'),
-  E_OTHER_PORT: e(4, 503, 'server của {home} đang ở cổng {port}: đặt WF_PORT={port}'),
-  E_VERSION: e(4, 503, 'server bản cũ: chạy wf stop rồi thử lại'),
-  E_INTERNAL: e(4, 500, 'lỗi trong server, xem {log}'),
+  E_DOWN: e(4, 503, 'cannot start the server: run wf serve in a terminal outside the sandbox, see {log}'),
+  E_SANDBOX: e(4, 503, 'the sandbox blocks the network. Codex: add -c sandbox_workspace_write.network_access=true (opens the whole network)'),
+  E_PORT: e(4, 503, 'another program holds port {port}: set another WF_PORT'),
+  E_HOME: e(4, 503, 'the server uses {home}: set WF_HOME to the same or change WF_PORT'),
+  E_OTHER_PORT: e(4, 503, 'the server of {home} is on port {port}: set WF_PORT={port}'),
+  E_VERSION: e(4, 503, 'old server: run wf stop and try again'),
+  E_INTERNAL: e(4, 500, 'error in the server, see {log}'),
 });
 
 /** message is always "<code> <text>". Every param is also a property of the error. */
@@ -276,7 +276,7 @@ export class WfError extends Error {
   }
 }
 
-const segmenter = new Intl.Segmenter('vi', { granularity: 'grapheme' });
+const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 export const graphemes = (text) => Array.from(segmenter.segment(text), (s) => s.segment);
 
 // Control characters, line/paragraph separators, bidi overrides.
@@ -290,7 +290,7 @@ export function checkText(field, value, at) {
   const limit = LIMITS[field];
   if (limit === undefined) throw new TypeError(`unknown text field ${field}`);
   const where = at === undefined ? {} : { at };
-  if (typeof value !== 'string') throw new WfError('E_TYPE', { field, need: 'chữ', ...where });
+  if (typeof value !== 'string') throw new WfError('E_TYPE', { field, need: 'text', ...where });
   const text = value.normalize('NFC').trim();
   const length = graphemes(text).length;
   const params = { field, length, limit, ...where };
@@ -314,7 +314,7 @@ export function parseRef(text) {
   const [step, number, ...more] = (rest ?? '').split('.');
   const ok = !extra.length && !more.length && RUN_ID_RE.test(run ?? '') && STEP_ID_RE.test(step)
     && (number === undefined || /^[1-9]\d{0,3}$/.test(number));
-  if (!ok) throw new WfError('E_REF', { what: clip(text, 40) || '(trống)' });
+  if (!ok) throw new WfError('E_REF', { what: clip(text, 40) || '(empty)' });
   return { run, step, try: number === undefined ? null : Number(number) };
 }
 
@@ -386,7 +386,7 @@ export const missingProof = (run, step) => step.proof.filter((kind) => !filesOf(
 export function proofGap(run, step) {
   const missing = missingProof(run, step).map((kind) => PROOF_LABELS[kind]);
   if (missing.length) return missing.join(', ');
-  return step.accept && !filesOf(run, step).length ? 'bằng chứng cho "đạt khi"' : null;
+  return step.accept && !filesOf(run, step).length ? 'evidence for "done when"' : null;
 }
 /** A full step still takes a file of a kind it lacks, so it can always close. */
 export const hasRoom = (run, step, file) => filesOf(run, step).length < FILES_MAX || missingProof(run, step).some((kind) => PROOF_IS[kind](file));
@@ -397,6 +397,8 @@ export function reopenReason(run, step) {
   return last?.type === 'reopen' ? last.text : null;
 }
 
+/** `1 step`, `2 steps`. */
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const progressOf = (run) => ({ done: run.steps.filter(closed).length, total: run.steps.length });
 export const openCount = (run) => run.decisions.filter((d) => d.status === 'open').length;
 

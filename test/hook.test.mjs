@@ -75,15 +75,15 @@ function replay(run, payloads) {
 test('Stop: a run with only closed steps still has to be finished', () => {
   const stop = { hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [] };
   const over = [makeRun({ steps: [step('s1', { status: 'done' }), step('s2', { status: 'skipped' })] })];
-  assert.match(call(stop, over).reply.reason, /hết bước nhưng chưa đóng, chạy wf finish r7k2/);
+  assert.match(call(stop, over).reply.reason, /no steps left but not closed, run wf finish r7k2/);
   assert.equal(call({ ...stop, stop_hook_active: true }, over).reply, null);
   assert.equal(call(stop, [makeRun({ steps: [step('s1', { status: 'done' })], session: 'other' })]).reply, null);
 });
 
 test('SessionStart names the flows of the project', () => {
   const text = (flows) => call({ hook_event_name: 'SessionStart' }, [], { flows }).reply.hookSpecificOutput.additionalContext;
-  assert.match(text(['bug v2', 'release v3']), /flow: bug v2, release v3\./);
-  assert.doesNotMatch(text([]), /đã có flow/);
+  assert.match(text(['bug v2', 'release v3']), /Flows of this project: bug v2, release v3\./);
+  assert.doesNotMatch(text([]), /Flows of this project/);
 });
 
 test('PreToolUse Agent opens a card', () => {
@@ -97,12 +97,12 @@ test('PreToolUse Agent opens a card', () => {
 });
 
 test('PreToolUse Agent denies with the right code', () => {
-  assert.match(denied(call(launch('Tìm lỗi')), 'E_AGENT_REF'), /\[r7k2\/s1\.1\] Tên ngắn/);
+  assert.match(denied(call(launch('Tìm lỗi')), 'E_AGENT_REF'), /\[r7k2\/s1\.1\] Short name/);
   denied(call(launch('[abc] Tìm lỗi')), 'E_AGENT_REF');
   denied(call(launch('[r999/s1] Run khác')), 'E_AGENT_REF');
   const ready = makeRun({ steps: [step('s1', { status: 'done' }), step('s2', { status: 'pending', deps: ['s1'], try: 2 })] });
   assert.match(denied(call(launch('x'), [ready]), 'E_AGENT_REF'), /r7k2\/s2\.2/);
-  assert.match(denied(call(launch('x'), [makeRun({ steps: [step('s1', { status: 'done' })] })]), 'E_AGENT_REF'), /r7k2\/<bước>/);
+  assert.match(denied(call(launch('x'), [makeRun({ steps: [step('s1', { status: 'done' })] })]), 'E_AGENT_REF'), /r7k2\/<step>/);
 
   denied(call(launch('[r7k2/s9] A')), 'E_NO_STEP');
   assert.match(denied(call(launch('[r7k2/s1.1] A'), [makeRun({ steps: [step('s1', { try: 2 })] })]), 'E_OLD_TRY'), /r7k2\/s1\.2/);
@@ -183,7 +183,7 @@ test('a secret in the command of a subagent is not shown', () => {
     mode: 'event', active: [{ run, delivered: [] }], mem: null, now: '2026-01-01T00:00:01.000Z',
     payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_id: 'ag', session_id: 's', tool_input: { command: 'API_KEY=hunter2 npm test' } },
   });
-  assert.equal(commands[0].args.doing, 'Bash API_KEY=[đã che] npm test');
+  assert.equal(commands[0].args.doing, 'Bash API_KEY=[secret hidden] npm test');
 });
 
 test('held entries expire and the input is never mutated', () => {
@@ -226,7 +226,7 @@ test('SubagentStart gives context only when a session run exists', () => {
   const run = makeRun({ steps: [step('s1'), step('s2', { try: 3 }), step('s3', { status: 'done' })] });
   const out = call(p, [run]);
   assert.deepEqual(out.commands, []);
-  assert.deepEqual(out.reply.hookSpecificOutput, { hookEventName: 'SubagentStart', additionalContext: 'Xem việc: wf brief <ref ở đầu prompt>. Đang chạy: r7k2/s1.1, r7k2/s2.3.' });
+  assert.deepEqual(out.reply.hookSpecificOutput, { hookEventName: 'SubagentStart', additionalContext: 'See your task: wf brief <the ref at the top of the prompt>. Running: r7k2/s1.1, r7k2/s2.3.' });
   quiet(call({ ...p, session_id: 'other' }, [run]));
 });
 
@@ -235,15 +235,15 @@ test('SessionStart: rules, own runs, answers once, resume', () => {
   const text = (out) => out.reply.hookSpecificOutput.additionalContext.split('\n');
   const none = call(start(), []);
   assert.ok(text(none).length <= 3 && none.commands.length === 0);
-  assert.match(text(none)[0], /wf brief.*worker.*không wf new, không wf take/);
+  assert.match(text(none)[0], /wf brief.*worker.*no wf new, no wf take/);
   assert.match(text(none)[1], /wf guide.*wf new/);
 
   const run = makeRun({ decisions: [answered(1, 0, 'Giữ mã cũ'), answered(2, null, 'Hỏi Lan'), answered(3, 1), decision(4)], agents: [card('a1'), card('a2', { toolUseId: null })] });
   const own = call(start(), [run], { delivered: ['r7k2-d3'] });
   assert.deepEqual(text(own).slice(3), [
     'r7k2 active 0/1 rev 1: Sửa giỏ hàng',
-    'r7k2-d1 chủ chọn: Gộp, dặn: Giữ mã cũ (Gộp hay tách?)',
-    'r7k2-d2 chủ trả lời: Hỏi Lan (Gộp hay tách?)',
+    'r7k2-d1 the owner chose: Gộp, note: Giữ mã cũ (Gộp hay tách?)',
+    'r7k2-d2 the owner answered: Hỏi Lan (Gộp hay tách?)',
   ]);
   assert.deepEqual(own.commands, [{ cmd: 'delivered', args: { run: 'r7k2', decisions: ['r7k2-d1', 'r7k2-d2'] } }]);
 
@@ -285,7 +285,7 @@ test('Stop: cards are lost only when background_tasks is an empty array', () => 
 test('guard in handleHook: only a running gated step of this session opens it', () => {
   const guard = (runs, over) => call({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'deploy prod' }, ...over }, runs, { mode: 'guard', pattern: 'deploy' });
   quiet(guard([makeRun({ steps: [step('s1', { gate: true })] })]));
-  assert.match(denied(guard([makeRun()]), 'E_GUARD'), /\/deploy\/.*wf start .*lệnh riêng.*wf take <run>/);
+  assert.match(denied(guard([makeRun()]), 'E_GUARD'), /\/deploy\/.*wf start .*its own command.*wf take <run>/);
   denied(guard([makeRun({ steps: [step('s1', { gate: true, status: 'pending' })] })]), 'E_GUARD');
   denied(guard([makeRun({ steps: [step('s1', { gate: true })] })], { session_id: 'other' }), 'E_GUARD');
   denied(guard([]), 'E_GUARD');
@@ -490,10 +490,10 @@ test('a step the owner reopened is named with the reason, at start, at a prompt 
     steps: [step('s1', { status: 'pending', try: 2, startedAt: null })],
     events: [{ type: 'done', step: 's1', try: 1 }, { type: 'reopen', step: 's1', try: 2, text: 'sót nút Lưu' }],
   });
-  const line = 'Chủ mở lại r7k2/s1.2 vì: sót nút Lưu';
+  const line = 'The owner reopened r7k2/s1.2: sót nút Lưu';
   for (const name of ['SessionStart', 'UserPromptSubmit']) {
     assert.ok(call({ hook_event_name: name }, [run]).reply.hookSpecificOutput.additionalContext.split('\n').includes(line), name);
   }
   assert.ok(call({ hook_event_name: 'Stop' }, [run]).reply.reason.endsWith(line));
-  assert.ok(!call({ hook_event_name: 'UserPromptSubmit' }).reply.hookSpecificOutput.additionalContext.includes('Chủ mở lại'));
+  assert.ok(!call({ hook_event_name: 'UserPromptSubmit' }).reply.hookSpecificOutput.additionalContext.includes('The owner reopened'));
 });

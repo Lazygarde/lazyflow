@@ -60,9 +60,9 @@ test('a column is hidden when more than half of it is outside', () => {
 
 test('a page without a run: a lost server never reads as "no run"', () => {
   const text = (state) => w.emptyText({ runs: [], run: null, sel: null, lost: false, error: null, ...state });
-  assert.equal(text({}), 'Chưa có run nào');
-  assert.equal(text({ runs: null }), 'Đang tải');
-  for (const state of [{}, { runs: null }, { sel: 'r7k2' }, { error: 'x' }]) assert.equal(text({ ...state, lost: true }), 'Mất kết nối');
+  assert.equal(text({}), 'No runs yet');
+  assert.equal(text({ runs: null }), 'Loading');
+  for (const state of [{}, { runs: null }, { sel: 'r7k2' }, { error: 'x' }]) assert.equal(text({ ...state, lost: true }), 'Connection lost');
   assert.equal(text({ error: 'x' }), null);
   assert.equal(text({ run: done, lost: true }), null);
 });
@@ -70,9 +70,9 @@ test('a page without a run: a lost server never reads as "no run"', () => {
 test('times', () => {
   const m = 60000;
   assert.deepEqual([-5, 59999, m, 60 * m, 125 * m, 1440 * m, 1505 * m].map(w.duration),
-    ['<1 phút', '<1 phút', '1 phút', '1 giờ', '2 giờ 5 phút', '1 ngày', '1 ngày 1 giờ']);
+    ['<1 min', '<1 min', '1 min', '1 h', '2 h 5 min', '1 d', '1 d 1 h']);
   assert.match(w.clock(loop.now, loop.now), /^\d\d:\d\d$/);
-  assert.match(w.clock('2026-12-20T09:00:00.000Z', loop.now), /^20\/12 \d\d:\d\d$/);
+  assert.match(w.clock('2026-12-20T09:00:00.000Z', loop.now), /^20 Dec \d\d:\d\d$/);
 });
 
 test('open decisions are oldest first', () => {
@@ -84,7 +84,7 @@ test('open decisions are oldest first', () => {
 test('history: tries newest first, a rejection reads as a rejection, every event type has a label', () => {
   assert.deepEqual(w.history(loop, 'cache').map((t) => [t.try, t.items.length]), [[2, 3], [1, 4]]);
   const answer = w.history(gate, 's4')[0].items.find((ev) => ev.type === 'answer');
-  assert.equal(answer.text, 'Không. Dặn: Thêm cách quay lại bản cũ đã');
+  assert.equal(answer.text, 'Decline. Note: Thêm cách quay lại bản cũ đã');
   assert.equal(w.answerText(loop.decisions[0]), 'Tối đa 5 phút, riêng giá thì luôn lấy mới');
   assert.equal(w.answerText(gate.decisions[1]), null);
   assert.deepEqual(w.history(done, 'gone'), []);
@@ -95,9 +95,9 @@ test('history: tries newest first, a rejection reads as a rejection, every event
 test('feed: newest first, every event has a label and an icon, nothing said twice', () => {
   const rows = w.feed(gate);
   assert.deepEqual([rows.length, rows[0].seq, rows.at(-1).seq], [gate.events.length, 10, 1]);
-  assert.deepEqual([rows[0].label, rows[0].title, rows[0].text], ['Xin duyệt', 'Đưa bản sửa lên prod', null]);
-  assert.equal(rows[1].text, 'Không. Dặn: Thêm cách quay lại bản cũ đã');
-  assert.deepEqual([rows.at(-1).label, rows.at(-1).step, rows.at(-1).text], ['Tạo run', null, null]);
+  assert.deepEqual([rows[0].label, rows[0].title, rows[0].text], ['Asked for approval', 'Đưa bản sửa lên prod', null]);
+  assert.equal(rows[1].text, 'Decline. Note: Thêm cách quay lại bản cũ đã');
+  assert.deepEqual([rows.at(-1).label, rows.at(-1).step, rows.at(-1).text], ['Run created', null, null]);
   for (const type of c.EVENT_TYPES) {
     assert.ok(w.EVENT_LABELS[type] ?? w.RUN_EVENT_LABELS[type], type);
     assert.ok(w.EVENT_ICONS[type], type);
@@ -108,7 +108,7 @@ test('feed: newest first, every event has a label and an icon, nothing said twic
 
 test('side list: the runs that wait for the owner come first, no empty group', () => {
   assert.deepEqual(w.groupRuns(runs).map((g) => [g.name, g.runs.map((r) => r.id)]),
-    [['Chờ bạn', ['r7k2', 'r5p1']], ['Đang chạy', ['r3m9']], ['Đã đóng', ['r1x8']]]);
+    [['Waiting for you', ['r7k2', 'r5p1']], ['Running', ['r3m9']], ['Closed', ['r1x8']]]);
   assert.deepEqual(w.groupRuns([]), []);
   assert.deepEqual([w.projectName('/Users/me/code/shop/'), w.projectName(null)], ['shop', '']);
 });
@@ -155,7 +155,7 @@ test('a timeout is a lost request, not a server error', () => {
 });
 
 test('tab title and cancel reason', () => {
-  assert.equal(w.pageTitle(runs, parallel), '(2) Cần bạn chốt');
+  assert.equal(w.pageTitle(runs, parallel), '(2) Needs your decision');
   assert.equal(w.pageTitle([runs[3]], done), `${done.goal} · ${c.APP}`);
   assert.equal(w.pageTitle([], null), c.APP);
   assert.equal(w.cancelText(done), null);
@@ -175,12 +175,12 @@ test('flow: the line under the goal and what changed between versions', () => {
   assert.equal(text(null), null);
   assert.equal(text({ base: null, saved: null, why: 'một lần' }), null);
   assert.deepEqual(text({ base: 3, saved: null, why: null }), { name: 'Flow release v3', change: null });
-  assert.deepEqual(text({ base: null, saved: 1, why: 'Bản đầu' }), { name: 'Flow release v1', change: 'v1: Bản đầu' });
+  assert.deepEqual(text({ base: null, saved: 1, why: 'First version' }), { name: 'Flow release v1', change: 'v1: First version' });
   assert.deepEqual(text({ base: 3, saved: 4, why: 'Thêm kiểm' }), { name: 'Flow release v3 → v4', change: 'v4: Thêm kiểm' });
   const s = (id, title, over) => ({ id, title, deps: [], gate: false, accept: null, proof: [], ...over });
   assert.deepEqual(w.flowChanges(null, { steps: [s('a', 'A')] }), []);
   assert.deepEqual(w.flowChanges({ steps: [s('a', 'A'), s('b', 'B', { gate: true })] }, { steps: [s('a', 'A2', { accept: 'xanh' }), s('c', 'C')] }),
-    ['Thêm: C', 'Bỏ: B', 'Đổi: A → A2', 'Đạt khi (A2): xanh']);
+    ['Added: C', 'Dropped: B', 'Changed: A → A2', 'Done when (A2): xanh']);
 });
 
 test('page keeps the CSP and textContent rules', () => {
@@ -193,8 +193,8 @@ test('page keeps the CSP and textContent rules', () => {
 test('staleText: only for a waiting gate whose last request went stale', () => {
   const s = { id: 'g', try: 1, gate: true, status: 'pending', waiting: false };
   const ev = (type, text = null) => ({ type, step: 'g', try: 1, text });
-  const run = { events: [ev('gate'), ev('stale', 'Code đã đổi: a.txt')] };
-  assert.equal(w.staleText(run, s), 'Code đã đổi: a.txt');
+  const run = { events: [ev('gate'), ev('stale', 'The code changed: a.txt')] };
+  assert.equal(w.staleText(run, s), 'The code changed: a.txt');
   assert.equal(w.staleText(run, { ...s, waiting: true }), null);
   assert.equal(w.staleText({ events: [...run.events, ev('gate')] }, s), null);
   assert.equal(w.staleText(run, { ...s, status: 'running' }), null);
@@ -218,7 +218,7 @@ test('the address holds project, run or flow, and reads back the same', () => {
 
 test('flow numbers in words; the slowest step only with enough runs', () => {
   const s = (id, workMs, over) => ({ id, n: 1, workMs, waitMs: null, redo: 0, refused: 0, skipped: 0, ...over });
-  assert.equal(w.statText(s('a', 240000, { waitMs: 7200000, redo: 1, refused: 2, skipped: 1 }), 3), 'làm 4 phút · chờ bạn 2 giờ · làm lại 1/3 lần · bị từ chối 2/3 lần · bỏ qua 1/3 lần');
+  assert.equal(w.statText(s('a', 240000, { waitMs: 7200000, redo: 1, refused: 2, skipped: 1 }), 3), 'works 4 min · waits for you 2 h · done again in 1/3 runs · declined in 2/3 runs · skipped in 1/3 runs');
   assert.equal(w.statText(s('a', null), 3), null);
   assert.equal(w.statText(s('a', 1), 0), null);
   const steps = [s('a', 60000), s('b', 90000), s('c', null)];
@@ -278,14 +278,14 @@ test('the message for an idle agent: only for a stuck run or a step sent back', 
   assert.equal(w.nudgeText(done, at(done)), null);
   const text = w.nudgeText(loop, at(loop));
   const failed = loop.steps.find((s) => s.status === 'failed');
-  assert.ok(text.startsWith(`Làm tiếp run ${loop.id}: `) && text.includes(`"${failed.title}" lỗi: ${failed.reason}`) && text.includes('im 7 phút'), text);
+  assert.ok(text.startsWith(`Go on with run ${loop.id}: `) && text.includes(`"${failed.title}" failed: ${failed.reason}`) && text.includes('quiet for 7 min'), text);
   assert.ok(text.includes(`wf status ${loop.id}`) && text.includes(`wf take ${loop.id}`) && !text.includes('\n'));
   assert.equal(w.nudgeText({ ...loop, status: 'cancelled' }, at(loop)), null);
   const [first] = done.steps;
   const back = { ...done, status: 'active', steps: done.steps.map((s) => (s === first ? { ...s, status: 'pending' } : s)), events: [...done.events, { ...done.events.at(-1), type: 'reopen', step: first.id, text: 'thiếu ảnh' }] };
-  assert.ok(w.nudgeText(back, at(back)).includes(`tôi mở lại "${first.title}" vì: thiếu ảnh`));
+  assert.ok(w.nudgeText(back, at(back)).includes(`I reopened "${first.title}": thiếu ảnh`));
   const idle = { ...done, status: 'active', steps: done.steps.map((s, i) => (i === done.steps.length - 1 ? { ...s, status: 'pending' } : s)) };
-  assert.match(w.nudgeText(idle, Date.parse(idle.updatedAt) + 12 * 60000), /không bước nào chạy, im 12 phút/);
+  assert.match(w.nudgeText(idle, Date.parse(idle.updatedAt) + 12 * 60000), /no step is running, quiet for 12 min/);
 });
 
 test('since the last visit: a short absence is the same visit, a long one starts a new one', () => {

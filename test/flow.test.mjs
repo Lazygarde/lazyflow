@@ -75,10 +75,10 @@ test('first run: finish asks for a verdict, save makes v1, finish closes', async
   assert.ok(error.more.some((l) => l.includes(`wf flow save ${run}`)) && !error.more.some((l) => l.includes('--keep')));
   await w.bad('E_NO_FLOW', 'finish', { run, keep: true });
   const saved = await w.ok('flow', { run, steps: STEPS });
-  assert.deepEqual(saved.lines, ['đã lưu flow bug v1: Bản đầu', `đóng run: wf finish ${run}`]);
+  assert.deepEqual(saved.lines, ['saved flow bug v1: First version', `close the run: wf finish ${run}`]);
   await w.ok('finish', { run });
   const flow = await w.flow();
-  assert.deepEqual(flow.versions.map(({ n, why, run: from, by }) => [n, why, from, by]), [[1, 'Bản đầu', run, 'agent']]);
+  assert.deepEqual(flow.versions.map(({ n, why, run: from, by }) => [n, why, from, by]), [[1, 'First version', run, 'agent']]);
   assert.equal(flow.versions[0].steps[2].gate, true, 'forced by the title');
   const snap = await w.get(`/api/runs/${run}`);
   assert.deepEqual([snap.flow.base, snap.flow.saved, snap.flow.verdict], [null, 1, 'saved']);
@@ -97,7 +97,7 @@ test('a kind with a flow: the flow comes back ready to adapt, gates stay, accept
   const made = await w.ok('new', { goal: 'Việc', kind: 'Bug', flow: 1, steps: [
     { id: 's1', title: 'Tìm chỗ sai tiền' }, { id: 's2', title: 'Sửa làm tròn', deps: ['s1'] }, { id: 's3', title: 'Đăng bản mới', deps: ['s2'], gate: false },
   ] });
-  assert.ok(made.lines.includes('theo flow Bug v1') && made.lines.includes('cổng duyệt: s3'), made.lines.join('\n'));
+  assert.ok(made.lines.includes('from flow Bug v1') && made.lines.includes('gates: s3'), made.lines.join('\n'));
   const { steps, flow } = await w.get(`/api/runs/${made.data.run}`);
   assert.deepEqual([steps[1].accept, flow.base], ['Test đỏ rồi xanh', 1]);
   const started = await w.work(made.data.run);
@@ -108,7 +108,7 @@ test('a kind with a flow: the flow comes back ready to adapt, gates stay, accept
 test('start prints accept; plan keeps it when left out and locks it once the step ran', async () => {
   const w = await world();
   const run = await w.make({ steps: [{ id: 'a', title: 'Sửa', accept: 'Test xanh' }, { id: 'b', title: 'Ghi', deps: ['a'] }] });
-  assert.deepEqual((await w.ok('start', { ref: `${run}/a` })).lines, [`${run}/a.1 bắt đầu: Sửa`, 'đạt khi: Test xanh']);
+  assert.deepEqual((await w.ok('start', { ref: `${run}/a` })).lines, [`${run}/a.1 started: Sửa`, 'done when: Test xanh']);
   const plan = (accept) => ({ run, rev: 1, steps: [{ id: 'a', title: 'Sửa', accept }, { id: 'c', title: 'Gửi', deps: ['a'] }] });
   await w.bad('E_LOCKED', 'plan', plan('Chạy được'));
   await w.bad('E_LOCKED', 'plan', plan(null));
@@ -123,7 +123,7 @@ test('kinds: a near name is the same flow, another name must be chosen on purpos
   const w = await world();
   await w.seed('bug');
   const error = await w.bad('E_FLOW_KIND', 'new', { goal: 'Việc', kind: 'bugfix', steps: STEPS });
-  assert.match(error.message, /Đã có: bug v1\./);
+  assert.match(error.message, /There are: bug v1\./);
   await w.make({ kind: 'R&D', flow: 'new' });
   const other = await w.make({ kind: 'bugfix' }, { cwd: temp() }); // another project
   assert.equal((await w.get(`/api/runs/${other}`)).flow.base, null);
@@ -143,7 +143,7 @@ test('improve: needs a reason, keeps gates, refuses facts of one job and an unch
   await w.ok('flow', { run, why: 'Bản dựng khác bản thử', steps: next });
   await w.ok('flow', { run, why: 'Bản dựng khác bản thử, phải kiểm', steps: next });
   const { versions } = await w.flow();
-  assert.deepEqual(versions.map((v) => [v.n, v.why]), [[1, 'Bản đầu'], [2, 'Bản dựng khác bản thử, phải kiểm']], 'the same run replaces its own version');
+  assert.deepEqual(versions.map((v) => [v.n, v.why]), [[1, 'First version'], [2, 'Bản dựng khác bản thử, phải kiểm']], 'the same run replaces its own version');
   assert.equal(versions[1].steps[1].accept, 'Test đỏ rồi xanh');
 });
 
@@ -207,7 +207,7 @@ test('a run from before flows loads, finishes as before, and can be the first ve
   const again = await world(home);
   assert.equal((await again.get(`/api/runs/${run}`)).steps[0].accept, null);
   await again.ok('finish', { run });
-  assert.deepEqual((await again.ok('flow', { run, steps: STEPS })).lines, ['đã lưu flow release v1: Bản đầu']);
+  assert.deepEqual((await again.ok('flow', { run, steps: STEPS })).lines, ['saved flow release v1: First version']);
   const dead = await again.make({ kind: 'x', flow: 'new' });
   await again.ok('cancel', { run: dead, reason: 'thôi' });
   await again.bad('E_RUN_CLOSED', 'flow', { run: dead, steps: STEPS });
@@ -241,9 +241,9 @@ test('the owner reverts from the page only; the next agent reads what was droppe
   assert.equal((await w.page('/api/flows/abc/revert', { to: 1 })).error.code, 'E_NO_FLOW');
   await w.page(`/api/flows/${id}/revert`, { to: 1 });
   const now = currentOf(await w.flow());
-  assert.deepEqual([now.n, now.by, now.steps.length, now.why], [3, 'owner', 3, 'Chủ quay lại v1, bỏ v2: Kiểm hai lần']);
+  assert.deepEqual([now.n, now.by, now.steps.length, now.why], [3, 'owner', 3, 'The owner went back to v1, dropped v2: Kiểm hai lần']);
   const error = await w.bad('E_FLOW', 'new', { goal: 'Việc', kind: 'bug', steps: STEPS });
-  assert.match(error.more[0], /bỏ v2: Kiểm hai lần/);
+  assert.match(error.more[0], /dropped v2: Kiểm hai lần/);
   await w.bad('E_FLOW_BASE', 'flow', { run, why: 'Lại', steps: STEPS });
 });
 
@@ -271,17 +271,17 @@ test('deviations: what differed, no plain approvals, at most 20 lines', () => {
   const run = {
     steps: [{ id: 's1', title: 'Sửa', accept: null, proof: [] }, { id: 'n', title: 'Thử lại', accept: null, proof: [] }],
     decisions: [
-      { id: 'd1', kind: 'gate', q: 'Cho làm "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 1, note: 'Kiểm widget đã' } },
-      { id: 'd2', kind: 'gate', q: 'Cho làm "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 0, note: null } },
+      { id: 'd1', kind: 'gate', q: 'Allow "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 1, note: 'Kiểm widget đã' } },
+      { id: 'd2', kind: 'gate', q: 'Allow "Sửa"?', options: [{ label: 'Duyệt' }, { label: 'Không' }], answer: { option: 0, note: null } },
     ],
     events: [ev('start', 's1'), ev('retry', 's1', 'sót widget'), ev('answer', 's1', 'x', 'd1'), ev('answer', 's1', 'x', 'd2')],
   };
   const version = { steps: [{ id: 's1', title: 'Sửa', accept: 'Xanh', proof: ['log'] }, { id: 'z', title: 'Dọn', accept: null, proof: [] }] };
   assert.deepEqual(deviations(run, version), [
-    'thêm n "Thử lại"', 'bỏ "đạt khi" của s1: Xanh', 'bỏ bằng chứng của s1: log', 'bỏ z "Dọn"', 'làm lại s1 "Sửa": sót widget', 'chủ chốt s1: Cho làm "Sửa"? Không, dặn: Kiểm widget đã',
+    'added n "Thử lại"', 'dropped "done when" of s1: Xanh', 'dropped evidence of s1: log', 'dropped z "Dọn"', 'done again s1 "Sửa": sót widget', 'the owner decided s1: Allow "Sửa"? Không, note: Kiểm widget đã',
   ]);
   const many = deviations({ ...run, events: Array.from({ length: 40 }, () => ev('retry', 's1')) }, null);
-  assert.deepEqual([many.length, many.at(-1)], [20, 'và 21 điều khác, xem trang web']);
+  assert.deepEqual([many.length, many.at(-1)], [20, 'and 21 more, see the page']);
 });
 
 test('history is capped, numbers go on', () => {
@@ -365,11 +365,11 @@ test('the owner reopens a step of a finished run: the run lives again, the flow 
   assert.equal((await w.page(path, { step: 's2', reason: 'sót nút' })).error.code, 'E_STATE');
   const snap = await w.get(`/api/runs/${run}`);
   assert.deepEqual([snap.status, snap.flow.verdict, ...snap.steps.map((s) => `${s.status}.${s.try}`)], ['active', null, 'done.1', 'pending.2', 'pending.2']);
-  assert.deepEqual((await w.ok('start', { ref: `${run}/s2` })).lines.at(-1), 'chủ mở lại vì: sót nút');
+  assert.deepEqual((await w.ok('start', { ref: `${run}/s2` })).lines.at(-1), 'the owner reopened it: sót nút');
   await w.file(`${run}/s2`);
   await w.ok('done', { ref: `${run}/s2.2`, note: 'x', evidence: 'y' });
   await w.work(run);
-  assert.ok((await w.bad('E_FLOW_END', 'finish', { run })).more.some((l) => l.includes('chủ mở lại s2 "Sửa": sót nút')));
+  assert.ok((await w.bad('E_FLOW_END', 'finish', { run })).more.some((l) => l.includes('reopened by the owner s2 "Sửa": sót nút')));
   await w.ok('finish', { run, keep: true });
   await w.ok('new', { goal: 'Việc', kind: 'bug', flow: 1, steps: STEPS });
 });

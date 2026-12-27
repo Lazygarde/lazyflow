@@ -1,6 +1,6 @@
 // stepgate page. Pure functions first (tested in Node), the DOM only below start().
 import {
-  APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, MEMO_DAYS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, reopenReason,
+  APP, DIFF_SOURCE, HEADER, LABELS, LIMITS, MEMO_DAYS, SILENT_MS, checkText, diffOf, filesOf, graphemes, missingProof, parseDiff, plural, reopenReason,
 } from '../src/contract.mjs';
 
 const MIN = 60000;
@@ -13,18 +13,19 @@ export const pickRun = (runs) =>
 
 export function duration(value) {
   const total = Math.max(0, Math.floor(value / MIN));
-  if (total < 1) return '<1 phút';
+  if (total < 1) return '<1 min';
   const [d, h, m] = [Math.floor(total / 1440), Math.floor(total / 60) % 24, total % 60];
-  const parts = d ? [[d, 'ngày'], [h, 'giờ']] : [[h, 'giờ'], [m, 'phút']];
+  const parts = d ? [[d, 'd'], [h, 'h']] : [[h, 'h'], [m, 'min']];
   return parts.filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(' ');
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Local clock, with the date when it is another day than `now`. */
 export function clock(iso, now) {
   const [a, b] = [new Date(iso), new Date(now)];
   const two = (n) => String(n).padStart(2, '0');
   const time = `${two(a.getHours())}:${two(a.getMinutes())}`;
-  return a.toDateString() === b.toDateString() ? time : `${two(a.getDate())}/${two(a.getMonth() + 1)} ${time}`;
+  return a.toDateString() === b.toDateString() ? time : `${a.getDate()} ${MONTHS[a.getMonth()]} ${time}`;
 }
 
 export const stepState = (s) => (s.waiting ? 'waiting' : s.ready ? 'ready' : s.status);
@@ -60,10 +61,10 @@ export function hiddenColumns(view, cols) {
 /** The one line of a page without a run, or null. A lost server means nobody knows whether runs exist. */
 export function emptyText({ runs, run, sel, lost, error }) {
   if (run) return null;
-  if (lost && !runs?.length) return 'Mất kết nối';
+  if (lost && !runs?.length) return 'Connection lost';
   if (error) return null;
-  if (!runs || sel) return 'Đang tải';
-  return runs.length ? null : 'Chưa có run nào';
+  if (!runs || sel) return 'Loading';
+  return runs.length ? null : 'No runs yet';
 }
 
 export const liveCards = (run, step) => (run.status === 'active' && step.status === 'running'
@@ -77,16 +78,16 @@ export const openDecisions = (run) => run.decisions.filter((d) => d.status === '
 export function answerText(d) {
   if (!d?.answer) return null;
   const { option, note } = d.answer;
-  return [option === null ? null : d.options[option]?.label, note].filter(Boolean).join('. Dặn: ');
+  return [option === null ? null : d.options[option]?.label, note].filter(Boolean).join('. Note: ');
 }
 
 export const EVENT_LABELS = Object.freeze({
-  start: 'Bắt đầu', note: 'Ghi chú', done: LABELS.step.done, fail: LABELS.step.failed, skip: LABELS.step.skipped,
-  retry: 'Làm lại', reopen: 'Bạn mở lại', reset: 'Làm lại theo bước trước', ask: 'Hỏi bạn', gate: 'Xin duyệt', stale: 'Duyệt hết hiệu lực', answer: 'Bạn chốt',
+  start: 'Started', note: 'Note', done: LABELS.step.done, fail: LABELS.step.failed, skip: LABELS.step.skipped,
+  retry: 'Again', reopen: 'You reopened', reset: 'Again after an earlier step', ask: 'Asked you', gate: 'Asked for approval', stale: 'Approval expired', answer: 'You decided',
 });
 
 /** Events of the run itself, not of one step. */
-export const RUN_EVENT_LABELS = Object.freeze({ new: 'Tạo run', plan: 'Đổi kế hoạch', finish: 'Xong run', cancel: 'Huỷ run' });
+export const RUN_EVENT_LABELS = Object.freeze({ new: 'Run created', plan: 'Plan changed', finish: 'Run done', cancel: 'Run cancelled' });
 
 /** All events, newest first: [{key, seq, at, type, step, title, label, text}]. Text that only repeats the goal or the question is left out. */
 export function feed(run) {
@@ -103,7 +104,7 @@ export function feed(run) {
 /** Runs for the side list, the ones that wait for the owner first: [{name, runs}]. */
 export function groupRuns(runs) {
   const of = (r) => (r.open > 0 ? 0 : r.status === 'active' ? 1 : 2);
-  return ['Chờ bạn', 'Đang chạy', 'Đã đóng'].map((name, i) => ({ name, runs: runs.filter((r) => of(r) === i) })).filter((g) => g.runs.length);
+  return ['Waiting for you', 'Running', 'Closed'].map((name, i) => ({ name, runs: runs.filter((r) => of(r) === i) })).filter((g) => g.runs.length);
 }
 
 /** How long the run took; saving its flow later does not count. */
@@ -121,13 +122,13 @@ export function projectList(runs, flows) {
   return paths.map((path, i) => ({
     path, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : path.split('/').filter(Boolean).slice(-2).join('/'),
     open: totalOpen(runs.filter((r) => r.project === path)),
-  })).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
 }
 
 /** Lanes of the overview, in reading order. The same rule counts the tiles and fills the columns. */
 export const LANES = Object.freeze([
   Object.freeze({ id: 'wait', name: LABELS.waiting }), Object.freeze({ id: 'run', name: LABELS.run.active }),
-  Object.freeze({ id: 'stuck', name: 'Kẹt / lỗi' }), Object.freeze({ id: 'done', name: 'Xong hôm nay' }),
+  Object.freeze({ id: 'stuck', name: 'Stuck / failed' }), Object.freeze({ id: 'done', name: 'Done today' }),
 ]);
 
 /** List items whose snapshot the overview needs: every active run, what closed today, and what changed since the last visit (ms, or null). */
@@ -180,14 +181,14 @@ export function cardSteps(run) {
 /** A message the owner can paste into the session of the agent when a run is stuck or a step was sent back; else null. */
 export function nudgeText(run, at) {
   if (run.status !== 'active') return null;
-  const back = run.steps.filter((s) => s.status === 'pending' && reopenReason(run, s) !== null).map((s) => `tôi mở lại "${s.title}" vì: ${reopenReason(run, s)}`);
+  const back = run.steps.filter((s) => s.status === 'pending' && reopenReason(run, s) !== null).map((s) => `I reopened "${s.title}": ${reopenReason(run, s)}`);
   const stuck = laneOf(run, at) !== 'stuck' ? [] : run.steps.flatMap((s) => {
     const quiet = silentMinutes(run, s, at);
-    return s.status === 'failed' ? `"${s.title}" lỗi: ${s.reason}` : quiet !== null ? `"${s.title}" im ${duration(quiet * MIN)}` : [];
+    return s.status === 'failed' ? `"${s.title}" failed: ${s.reason}` : quiet !== null ? `"${s.title}" quiet for ${duration(quiet * MIN)}` : [];
   });
   const why = [...back, ...stuck];
-  if (!why.length && idleMinutes(run, at) !== null) why.push(`không bước nào chạy, im ${duration(idleMinutes(run, at) * MIN)}`);
-  return why.length ? `Làm tiếp run ${run.id}: ${why.join('; ')}. Chạy wf status ${run.id} trước, phiên khác thì wf take ${run.id}.` : null;
+  if (!why.length && idleMinutes(run, at) !== null) why.push(`no step is running, quiet for ${duration(idleMinutes(run, at) * MIN)}`);
+  return why.length ? `Go on with run ${run.id}: ${why.join('; ')}. Run wf status ${run.id} first; in another session, wf take ${run.id}.` : null;
 }
 
 export const FEED_KINDS = Object.freeze({ all: null, ask: ['ask', 'gate', 'stale', 'answer', 'reopen'], fail: ['fail', 'stale'] });
@@ -215,8 +216,8 @@ export const STATS_MIN = 3; // runs before one step is called the slowest
 export function statText(s, used) {
   if (!s || !used) return null;
   return [
-    s.workMs !== null && `làm ${duration(s.workMs)}`, s.waitMs !== null && `chờ bạn ${duration(s.waitMs)}`,
-    s.redo > 0 && `làm lại ${s.redo}/${used} lần`, s.refused > 0 && `bị từ chối ${s.refused}/${used} lần`, s.skipped > 0 && `bỏ qua ${s.skipped}/${used} lần`,
+    s.workMs !== null && `works ${duration(s.workMs)}`, s.waitMs !== null && `waits for you ${duration(s.waitMs)}`,
+    s.redo > 0 && `done again in ${s.redo}/${used} runs`, s.refused > 0 && `declined in ${s.refused}/${used} runs`, s.skipped > 0 && `skipped in ${s.skipped}/${used} runs`,
   ].filter(Boolean).join(' · ') || null;
 }
 /** Id of the step that takes the most time, when there are enough runs to say so. */
@@ -285,7 +286,7 @@ export const isServerError = (err) => typeof err.code === 'string';
 export const totalOpen = (runs) => runs.reduce((n, r) => n + r.open, 0);
 export const pageTitle = (runs, run) => {
   const open = totalOpen(runs);
-  return open ? `(${open}) Cần bạn chốt` : run ? `${run.goal} · ${APP}` : APP;
+  return open ? `(${open}) Needs your decision` : run ? `${run.goal} · ${APP}` : APP;
 };
 
 /** Why the last request for approval of a waiting gate no longer counts, or null. */
@@ -319,10 +320,10 @@ export function failedCommands({ steps }) {
 
 /** Who made a file, and what makes it weak. */
 export const fileFacts = (f) => [
-  { run: 'wf ghi', [DIFF_SOURCE]: 'wf chụp lúc xin duyệt' }[f.source] ?? 'agent nộp',
-  f.head && `${f.head}${f.dirty ? ' + chưa commit' : ''}`,
+  { run: 'recorded by wf', [DIFF_SOURCE]: 'taken by wf at the request' }[f.source] ?? 'handed in by the agent',
+  f.head && `${f.head}${f.dirty ? ' + uncommitted' : ''}`,
   f.source === 'run' && duration(f.ms),
-  f.gone && 'file đã dọn',
+  f.gone && 'file cleaned up',
 ].filter(Boolean).join(' · ');
 
 /** The flow line under the goal: {name, change}, or null when the job follows and leaves no flow. */
@@ -339,17 +340,17 @@ export function flowChanges(old, next) {
   const before = new Map(old.steps.map((s) => [s.id, s]));
   const after = new Set(next.steps.map((s) => s.id));
   return [
-    ...next.steps.filter((s) => !before.has(s.id)).map((s) => `Thêm: ${s.title}`),
-    ...old.steps.filter((s) => !after.has(s.id)).map((s) => `Bỏ: ${s.title}`),
+    ...next.steps.filter((s) => !before.has(s.id)).map((s) => `Added: ${s.title}`),
+    ...old.steps.filter((s) => !after.has(s.id)).map((s) => `Dropped: ${s.title}`),
     ...next.steps.flatMap((s) => {
       const was = before.get(s.id);
       if (!was) return [];
       return [
-        was.title !== s.title && `Đổi: ${was.title} → ${s.title}`,
-        was.accept !== s.accept && `Đạt khi (${s.title}): ${s.accept ?? 'đã bỏ'}`,
-        String(was.proof) !== String(s.proof) && `Bằng chứng (${s.title}): ${s.proof.map((kind) => LABELS.proof[kind]).join(', ') || 'đã bỏ'}`,
-        was.gate !== s.gate && `${s.gate ? 'Thêm cổng' : 'Bỏ cổng'}: ${s.title}`,
-        String(was.deps) !== String(s.deps) && `Đổi thứ tự: ${s.title}`,
+        was.title !== s.title && `Changed: ${was.title} → ${s.title}`,
+        was.accept !== s.accept && `Done when (${s.title}): ${s.accept ?? 'removed'}`,
+        String(was.proof) !== String(s.proof) && `Evidence (${s.title}): ${s.proof.map((kind) => LABELS.proof[kind]).join(', ') || 'removed'}`,
+        was.gate !== s.gate && `${s.gate ? 'Gate added' : 'Gate removed'}: ${s.title}`,
+        String(was.deps) !== String(s.deps) && `Order changed: ${s.title}`,
       ].filter(Boolean);
     }),
   ];
@@ -360,9 +361,9 @@ export function ruleChanges(old, next) {
   const before = new Map((old?.rules ?? []).map((r) => [r.id, r.text]));
   const after = new Set(next.rules.map((r) => r.id));
   return [
-    ...next.rules.filter((r) => !before.has(r.id)).map((r) => `Thêm: ${r.text}`),
-    ...[...before].filter(([id]) => !after.has(id)).map(([, text]) => `Bỏ: ${text}`),
-    ...next.rules.filter((r) => before.has(r.id) && before.get(r.id) !== r.text).map((r) => `Đổi: ${before.get(r.id)} → ${r.text}`),
+    ...next.rules.filter((r) => !before.has(r.id)).map((r) => `Added: ${r.text}`),
+    ...[...before].filter(([id]) => !after.has(id)).map(([, text]) => `Dropped: ${text}`),
+    ...next.rules.filter((r) => before.has(r.id) && before.get(r.id) !== r.text).map((r) => `Changed: ${before.get(r.id)} → ${r.text}`),
   ];
 }
 /** Rule proposals that wait for the owner, oldest first: [{book, x}]. `books` = projects with their rules and memos. */
@@ -608,7 +609,7 @@ function start() {
     try {
       const stats = await get(`/api/flows/${encodeURIComponent(id)}/stats`);
       if (state.flowId === id) Object.assign(state, { stats: { id, ...stats }, flowError: null });
-    } catch (err) { state.flowError = isServerError(err) ? err.message : 'Chưa tải được thống kê'; }
+    } catch (err) { state.flowError = isServerError(err) ? err.message : 'Could not load the numbers'; }
     render();
   }
 
@@ -621,7 +622,7 @@ function start() {
     if (!reply.ok) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
     return reply.data;
   }
-  const sendError = (err) => (isServerError(err) ? err.message : 'Chưa gửi được, bấm lại để gửi');
+  const sendError = (err) => (isServerError(err) ? err.message : 'Not sent, press again to send');
 
   async function revertFlow(id, to, ev) {
     if (ev.detail > 1 || state.flowBusy) return;
@@ -659,7 +660,7 @@ function start() {
     if (ev.detail > 1 || Date.now() < calmUntil || mine.sending || mine.sent) return;
     const key = ev.currentTarget.dataset.f;
     if (needsReason(d, option, mine.text)) {
-      mine.error = `Ghi lý do rồi bấm lại "${d.options[option].label}"`;
+      mine.error = `Write a reason, then press "${d.options[option].label}" again`;
       render();
       focusOn(`note-${d.id}`);
       return;
@@ -702,10 +703,10 @@ function start() {
   // ---- view
 
   const focusOn = (key) => key && app.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-  const gateTag = () => h('span', { key: 'gate', class: 'tag gate' }, icon('gate'), 'Cổng duyệt');
+  const gateTag = () => h('span', { key: 'gate', class: 'tag gate' }, icon('gate'), 'Gate');
   /** One segment per step, so the bar needs no inline style. */
   const bar = (states) => h('span', { class: 'segments', 'aria-hidden': 'true' }, states.map((s, i) => h('i', { key: i, 'data-s': s })));
-  const closeButton = (key, click) => h('button', { class: 'plain x', 'data-f': key, 'aria-label': 'Đóng', on: { click } }, icon('close'));
+  const closeButton = (key, click) => h('button', { class: 'plain x', 'data-f': key, 'aria-label': 'Close', on: { click } }, icon('close'));
   const status = (s, label) => h('span', { class: 'status', 'data-s': s }, h('i', { class: 'mark' }, icon(s === 'lost' ? 'waiting' : s)), label);
   const evidence = (text) => linkParts(text).map((p) => (p.href
     ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.text) : p.text));
@@ -716,10 +717,10 @@ function start() {
     return h('li', { key: f.id, class: image ? 'file image' : 'file' },
       image && open(h('img', { src: fileHref(run, f), alt: f.name, width: '96', height: '96' })),
       h('div', null,
-        h('span', { class: 'head' }, open(f.cmd ?? f.name), f.source === 'run' && h('b', { class: f.exit ? 'exit bad' : 'exit' }, `thoát ${f.exit}`)),
+        h('span', { class: 'head' }, open(f.cmd ?? f.name), f.source === 'run' && h('b', { class: f.exit ? 'exit bad' : 'exit' }, `exit ${f.exit}`)),
         h('small', null, fileFacts(f)),
-        f.old && h('b', { class: 'quiet' }, 'File có trước khi bước bắt đầu'),
-        f.tail.length > 0 && h('details', null, h('summary', null, 'Cuối log'), h('pre', null, f.tail.join('\n')))));
+        f.old && h('b', { class: 'quiet' }, 'The file is older than the start of the step'),
+        f.tail.length > 0 && h('details', null, h('summary', null, 'End of the log'), h('pre', null, f.tail.join('\n')))));
   };
   const fileList = (run, files) => files.length > 0 && h('ul', { class: 'files' }, files.map((f) => fileItem(run, f)));
   const titleOf = (id, run = state.run) => run.steps.find((s) => s.id === id)?.title ?? id;
@@ -787,38 +788,38 @@ function start() {
     h('span', { class: 'goal' }, r.goal),
     r.open > 0 && h('span', { class: 'badge' }, r.open),
     bar(Array.from({ length: r.progress.total }, (_, i) => (i < r.progress.done ? 'done' : 'pending'))),
-    h('span', { class: 'meta' }, [!project && nameOf(r.project), r.status === 'cancelled' ? LABELS.run.cancelled : `${r.progress.done}/${r.progress.total}`, `${duration(at - ms(r.updatedAt))} trước`].filter(Boolean).join(' · ')));
+    h('span', { class: 'meta' }, [!project && nameOf(r.project), r.status === 'cancelled' ? LABELS.run.cancelled : `${r.progress.done}/${r.progress.total}`, `${duration(at - ms(r.updatedAt))} ago`].filter(Boolean).join(' · ')));
     const flowItem = (f) => link(`flow:${f.id}`, { view: 'flows', flowId: f.id }, { 'aria-current': f.id === state.flowId ? 'page' : null },
-      h('span', { class: 'goal' }, flowTitle(f)), h('span', { class: 'meta' }, `${f.versions.at(-1).steps.length} bước · sửa ${clock(f.versions.at(-1).at, at)}`));
+      h('span', { class: 'goal' }, flowTitle(f)), h('span', { class: 'meta' }, `${plural(f.versions.at(-1).steps.length, 'step')} · changed ${clock(f.versions.at(-1).at, at)}`));
     const bookItem = (p) => {
       const book = bookOf(p.path);
       const waits = openProposals([book]).length;
       return link(`rules:${p.path}`, { view: 'rules', book: p.path }, { 'aria-current': p.path === state.book ? 'page' : null },
         h('span', { class: 'goal' }, p.name), waits > 0 && h('span', { class: 'badge' }, waits),
-        h('span', { class: 'meta' }, `${book.rules.at(-1)?.rules.length ?? 0} luật · ${book.memos.filter((m) => ms(m.expiresAt) > at).length} ghi nhớ`));
+        h('span', { class: 'meta' }, `${plural(book.rules.at(-1)?.rules.length ?? 0, 'rule')} · ${plural(book.memos.filter((m) => ms(m.expiresAt) > at).length, 'memo')}`));
     };
-    const groups = view === 'rules' ? [{ name: 'Dự án', items: projects.filter((p) => !project || p.path === project).map(bookItem) }] : view !== 'flows'
+    const groups = view === 'rules' ? [{ name: 'Projects', items: projects.filter((p) => !project || p.path === project).map(bookItem) }] : view !== 'flows'
       ? groupRuns(runs).map((g) => ({ name: g.name, items: g.runs.map(item) }))
       : projects.map((p) => ({ name: p.name, items: flows.filter((f) => f.project === p.path).map(flowItem) })).filter((g) => g.items.length);
     return h('header', { key: 'side', class: state.menu ? 'side open' : 'side' },
       h('div', { class: 'brand' }, h('b', null, APP),
-        state.lost ? h('span', { key: 'lost', class: 'lost', role: 'status' }, 'Mất kết nối') : h('span', { key: 'live', class: 'online' }, 'Trực tiếp'),
+        state.lost ? h('span', { key: 'lost', class: 'lost', role: 'status' }, 'Connection lost') : h('span', { key: 'live', class: 'online' }, 'Live'),
         h('button', {
           key: 'menu', class: 'menu', 'data-f': 'menu', 'aria-expanded': String(state.menu), 'aria-controls': 'runs',
           on: { click: () => { state.menu = !state.menu; render(); } },
-        }, project ? nameOf(project) : 'Tất cả dự án', others + elsewhere > 0 && h('span', { class: 'badge' }, others + elsewhere), icon('down'))),
-      h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Dự án, run, flow và luật' },
-        h('label', { key: 'project', class: 'project' }, icon('folder'), h('span', { class: 'sr' }, 'Dự án'),
+        }, project ? nameOf(project) : 'All projects', others + elsewhere > 0 && h('span', { class: 'badge' }, others + elsewhere), icon('down'))),
+      h('nav', { key: 'runs', id: 'runs', class: 'runs', 'aria-label': 'Projects, runs, flows and rules' },
+        h('label', { key: 'project', class: 'project' }, icon('folder'), h('span', { class: 'sr' }, 'Project'),
           h('select', { 'data-f': 'project', on: { change: (ev) => chooseProject(ev.target.value) } },
-            h('option', { key: 'all', value: '' }, 'Tất cả dự án'),
-            projects.map((p) => h('option', { key: p.path, value: p.path }, `${p.name}${p.open ? ` (${p.open} chờ bạn)` : ''}`))), icon('down')),
+            h('option', { key: 'all', value: '' }, 'All projects'),
+            projects.map((p) => h('option', { key: p.path, value: p.path }, `${p.name}${p.open ? ` (${p.open} waiting)` : ''}`))), icon('down')),
         elsewhere > 0 && h('button', { key: 'elsewhere', class: 'elsewhere', 'data-f': 'elsewhere', on: { click: () => go({ project: null, view: 'home' }) } },
-          'Dự án khác chờ bạn', h('span', { class: 'badge' }, elsewhere)),
-        link('home', { view: 'home' }, { class: 'to-home', 'aria-current': view === 'home' ? 'page' : null }, icon('home'), 'Toàn cảnh'),
+          'Other projects wait for you', h('span', { class: 'badge' }, elsewhere)),
+        link('home', { view: 'home' }, { class: 'to-home', 'aria-current': view === 'home' ? 'page' : null }, icon('home'), 'Overview'),
         h('div', { key: 'tabs', class: 'tabs' },
           link('tab:runs', { view: 'runs' }, { 'aria-current': view === 'runs' ? 'true' : null }, `Run ${runs.length}`),
           link('tab:flows', { view: 'flows' }, { 'aria-current': view === 'flows' ? 'true' : null }, `Flow ${flows.length}`),
-          link('tab:rules', { view: 'rules' }, { 'aria-current': view === 'rules' ? 'true' : null }, 'Luật', proposed > 0 && h('span', { class: 'badge' }, proposed))),
+          link('tab:rules', { view: 'rules' }, { 'aria-current': view === 'rules' ? 'true' : null }, 'Rules', proposed > 0 && h('span', { class: 'badge' }, proposed))),
         groups.map((g) => h('section', { key: g.name }, h('h2', null, g.name), g.items))));
   }
 
@@ -829,12 +830,12 @@ function start() {
     if (!files && !bare.length) return null;
     const failed = failedCommands(proof);
     return h('section', { key: 'proof', class: 'proofs' },
-      files > 0 && h('h4', { key: 'head' }, `Bằng chứng: ${files} file`),
-      failed.length > 0 && h('p', { key: 'failed', class: 'warn' }, icon('alert'), h('span', null, `Lệnh còn lỗi: ${failed.join(', ')}`)),
+      files > 0 && h('h4', { key: 'head' }, `Evidence: ${plural(files, 'file')}`),
+      failed.length > 0 && h('p', { key: 'failed', class: 'warn' }, icon('alert'), h('span', null, `Commands that still fail: ${failed.join(', ')}`)),
       steps.map(({ step, files: list }) => h('div', { key: step.id }, h('span', { class: 'from' }, step.title), fileList(run, list))),
       bare.length > 0 && (files
-        ? h('p', { key: 'bare', class: 'bare' }, `Chỉ có lời agent: ${bare.join(', ')}`)
-        : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `Không có file, chỉ có lời agent: ${bare.join(', ')}`))));
+        ? h('p', { key: 'bare', class: 'bare' }, `Only the agent's word: ${bare.join(', ')}`)
+        : h('p', { key: 'none', class: 'warn' }, icon('alert'), h('span', null, `No files, only the agent's word: ${bare.join(', ')}`))));
   }
 
   /** An idle agent does not wake up by itself: the owner pastes this into its session. */
@@ -858,8 +859,8 @@ function start() {
     const key = `nudge:${run.id}`;
     const mine = state.copied?.key === key ? state.copied : null;
     return h('div', { key: 'nudge', class: 'nudge' },
-      h('button', { class: 'second', 'data-f': key, title: text, on: { click: () => copyText(key, text) } }, icon(mine?.ok ? 'done' : 'copy'), mine?.ok ? 'Đã chép' : 'Chép lời nhắn'),
-      h('span', { key: 'hint', class: 'hint', role: 'status' }, mine ? (mine.ok ? 'Dán vào phiên của agent' : 'Trình duyệt không cho chép, hãy tự chép:') : 'Agent đã nghỉ thì không tự làm tiếp'),
+      h('button', { class: 'second', 'data-f': key, title: text, on: { click: () => copyText(key, text) } }, icon(mine?.ok ? 'done' : 'copy'), mine?.ok ? 'Copied' : 'Copy message'),
+      h('span', { key: 'hint', class: 'hint', role: 'status' }, mine ? (mine.ok ? 'Paste it into the session of the agent' : 'The browser does not allow it, copy it yourself:') : 'A stopped agent does not go on by itself'),
       mine?.ok === false && h('textarea', { key: 'text', readonly: true, rows: '3', 'data-f': `text:${key}`, init: { value: mine.text } }));
   }
 
@@ -876,7 +877,7 @@ function start() {
 
   const DIFF_FILES = 8;
   const DIFF_LINES = 300;
-  const DIFF_KINDS = { new: 'mới', deleted: 'xoá' };
+  const DIFF_KINDS = { new: 'new', deleted: 'deleted' };
   /** What changed in the code since the run began: every file with its numbers, a click shows the lines. */
   function diffBox(run, f) {
     const href = fileHref(run, f);
@@ -887,17 +888,17 @@ function start() {
       const shown = diff.open.has(x.path);
       return h('li', { key: x.path }, h('details', { on: { toggle: (ev) => { if (ev.target.open !== shown) { diff.open[ev.target.open ? 'add' : 'delete'](x.path); render(); } } } },
         h('summary', { 'data-f': `diff:${f.id}:${x.path}` }, h('span', { class: 'path' }, x.path), DIFF_KINDS[x.kind] && h('span', { key: 'kind', class: 'tag' }, DIFF_KINDS[x.kind]),
-          x.binary ? h('span', { key: 'binary', class: 'count' }, 'nhị phân') : h('span', { key: 'count', class: 'count' }, h('b', { class: 'plus' }, `+${x.add}`), ' ', h('b', { class: 'minus' }, `−${x.del}`))),
+          x.binary ? h('span', { key: 'binary', class: 'count' }, 'binary') : h('span', { key: 'count', class: 'count' }, h('b', { class: 'plus' }, `+${x.add}`), ' ', h('b', { class: 'minus' }, `−${x.del}`))),
         shown && x.lines.length > 0 && h('pre', null, x.lines.slice(0, DIFF_LINES).map((l, i) => h('span', { key: i, 'data-d': l[0] }, l || ' '))),
-        shown && x.lines.length > DIFF_LINES && h('p', { class: 'hint' }, `Còn ${x.lines.length - DIFF_LINES} dòng trong diff đầy đủ`)));
+        shown && x.lines.length > DIFF_LINES && h('p', { class: 'hint' }, `${x.lines.length - DIFF_LINES} more lines in the full diff`)));
     };
     return h('section', { key: 'diff', class: 'proofs diff' },
-      h('h4', { key: 'head' }, `Code đổi từ đầu việc: ${f.size ? f.name : 'không có gì'}`, href && f.size > 0 && h('a', { key: 'all', href, target: '_blank', rel: 'noopener noreferrer', 'data-f': `diff:${f.id}` }, 'Mở cả diff')),
+      h('h4', { key: 'head' }, `Code changed since the job began: ${f.size ? f.name : 'nothing'}`, href && f.size > 0 && h('a', { key: 'all', href, target: '_blank', rel: 'noopener noreferrer', 'data-f': `diff:${f.id}` }, 'Open the full diff')),
       f.tail[0] && h('p', { key: 'mixed', class: 'bare' }, f.tail[0]),
-      f.gone && h('p', { key: 'gone', class: 'bare' }, 'Diff đã dọn'),
-      diff.error && h('p', { key: 'error', class: 'error' }, 'Chưa tải được diff'),
+      f.gone && h('p', { key: 'gone', class: 'bare' }, 'The diff was cleaned up'),
+      diff.error && h('p', { key: 'error', class: 'error' }, 'Could not load the diff'),
       files.length > 0 && h('ul', { key: 'files' }, (diff.all ? files : files.slice(0, DIFF_FILES)).map(row)),
-      files.length > DIFF_FILES && h('button', { key: 'more', class: 'plain more', 'data-f': `diff-more:${f.id}`, on: { click: () => { diff.all = !diff.all; render(); } } }, diff.all ? 'Thu gọn' : `Xem hết ${files.length} file`));
+      files.length > DIFF_FILES && h('button', { key: 'more', class: 'plain more', 'data-f': `diff-more:${f.id}`, on: { click: () => { diff.all = !diff.all; render(); } } }, diff.all ? 'Show less' : `Show all ${files.length} files`));
   }
 
   /** `far`: the card stands outside the page of its run, so it names the run. */
@@ -919,28 +920,28 @@ function start() {
       h('p', { key: 'where', class: 'where' },
         far && h('span', { key: 'run', class: 'from-run' }, !state.project && h('b', null, nameOf(projectOf(run))), link(`from:${d.id}`, { view: 'runs', sel: run.id }, null, run.goal)),
         known ? h('button', { class: 'plain link', 'data-f': `where:${d.id}`, on: { click: () => openStep(d.step, run) } }, titleOf(d.step, run)) : h('span', null, d.step),
-        d.try > 1 && h('span', { class: 'tag' }, `Lần ${d.try}`),
-        !gone && h('span', { class: 'age' }, icon('clock'), `chờ ${duration(at - ms(d.askedAt))}`)),
+        d.try > 1 && h('span', { class: 'tag' }, `Try ${d.try}`),
+        !gone && h('span', { class: 'age' }, icon('clock'), `waiting ${duration(at - ms(d.askedAt))}`)),
       h('h3', { key: 'q', id: `q-${d.id}`, tabindex: '-1', 'data-f': `q:${d.id}` }, d.q),
       h('p', { key: 'why', class: 'why' }, d.why),
       proof && proofBox(run, proof),
       changed && diffBox(run, changed),
       gone
-        ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Đã chốt ở nơi khác: ${answerText(d)}` : 'Không cần chốt nữa')
+        ? h('p', { key: 'gone', class: 'error' }, d.status === 'answered' ? `Decided somewhere else: ${answerText(d)}` : 'No longer needs a decision')
         : h('div', { key: 'options', class: permit ? 'options permit' : 'options' }, d.options.map((o, i) => h('button', {
           key: i, class: `option${d.rec === i ? ' rec' : ''}${permit && i === 0 && !weak ? ' yes' : ''}`, disabled: off, 'data-f': `${d.id}:${i}`, on: send(i),
-        }, h('span', { class: 'label' }, h('b', null, o.label), d.rec === i && h('em', null, 'Nên chọn')), h('span', { class: 'effect' }, o.effect)))),
+        }, h('span', { class: 'label' }, h('b', null, o.label), d.rec === i && h('em', null, 'Recommended')), h('span', { class: 'effect' }, o.effect)))),
       h('div', { key: 'note', class: 'note' },
-        h('label', { for: id }, gone ? 'Bạn đang viết dở' : 'Dặn thêm', !gone && h('small', null, permit ? 'từ chối thì phải ghi lý do' : 'gửi kèm lựa chọn')),
+        h('label', { for: id }, gone ? 'Your unsent text' : 'Note', !gone && h('small', null, permit ? 'a reason is needed to decline' : 'sent with your choice')),
         h('span', { class: length > LIMITS.ownerNote ? 'count over' : 'count', id: `count-${d.id}` }, `${length}/${LIMITS.ownerNote}`),
         h('textarea', {
           id, rows: '2', 'data-f': id, readonly: off || gone, 'aria-describedby': `count-${d.id}`, init: { value: mine.text },
           'aria-invalid': length > LIMITS.ownerNote ? 'true' : null,
           on: { input: (ev) => { mine.text = ev.target.value; mine.error = null; render(); } },
         }),
-        gone ? h('button', { class: 'second', 'data-f': `drop:${d.id}`, on: { click: () => { mine.text = ''; focusNext = true; render(); } } }, 'Bỏ nháp')
-          : d.kind === 'ask' && h('button', { class: 'second', disabled: off || length === 0, 'data-f': `${d.id}:x`, on: send(null) }, 'Trả lời khác')),
-      (mine.sending || mine.sent) && h('p', { key: 'state', class: 'sent', role: 'status' }, mine.sent ? 'Đã gửi' : 'Đang gửi'),
+        gone ? h('button', { class: 'second', 'data-f': `drop:${d.id}`, on: { click: () => { mine.text = ''; focusNext = true; render(); } } }, 'Discard')
+          : d.kind === 'ask' && h('button', { class: 'second', disabled: off || length === 0, 'data-f': `${d.id}:x`, on: send(null) }, 'Other answer')),
+      (mine.sending || mine.sent) && h('p', { key: 'state', class: 'sent', role: 'status' }, mine.sent ? 'Sent' : 'Sending'),
       mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error));
   }
 
@@ -954,19 +955,19 @@ function start() {
     },
     h('div', { class: 'head' },
       status(stepState(s), stepLabel(s)),
-      s.try > 1 && h('span', { key: 'try', class: 'tag' }, `Lần ${s.try}`),
+      s.try > 1 && h('span', { key: 'try', class: 'tag' }, `Try ${s.try}`),
       s.gate && gateTag(),
       live && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt)))),
     h('button', { class: 'plain title', 'data-f': `step:${s.id}`, 'aria-expanded': String(state.step === s.id), on: { click: () => openStep(s.id) } }, s.title),
-    quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `im ${quiet} phút`),
-    staleText(run, s) && h('p', { key: 'stale', class: 'quiet' }, `Duyệt hết hiệu lực. ${staleText(run, s)}`),
-    reopenReason(run, s) && h('p', { key: 'reopen', class: 'quiet' }, `Bạn mở lại: ${reopenReason(run, s)}`),
+    quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `quiet for ${quiet} min`),
+    staleText(run, s) && h('p', { key: 'stale', class: 'quiet' }, `Approval expired. ${staleText(run, s)}`),
+    reopenReason(run, s) && h('p', { key: 'reopen', class: 'quiet' }, `You reopened it: ${reopenReason(run, s)}`),
     live && s.note && h('p', { key: 'note', class: 'text' }, s.note),
-    live && missingProof(run, s).length > 0 && h('p', { key: 'missing', class: 'missing' }, `Còn thiếu: ${missingProof(run, s).map((kind) => LABELS.proof[kind]).join(', ')}`),
+    live && missingProof(run, s).length > 0 && h('p', { key: 'missing', class: 'missing' }, `Still missing: ${missingProof(run, s).map((kind) => LABELS.proof[kind]).join(', ')}`),
     s.status === 'failed' && s.reason && h('p', { key: 'reason', class: 'text reason' }, s.reason),
     cards.length > 0 && h('ul', { key: 'agents', class: 'agents', 'aria-label': `${cards.length} agent` }, cards.map((a) => h('li', { key: a.id },
       h('b', null, a.name), h('span', { class: 'age' }, duration(at - ms(a.startedAt))),
-      h('span', { class: 'doing' }, a.doing ?? 'chưa báo đang làm gì')))));
+      h('span', { class: 'doing' }, a.doing ?? 'has not said what it is doing')))));
   }
 
   /** The owner sends a closed step back. */
@@ -979,20 +980,20 @@ function start() {
     }
     if (run.status === 'cancelled' || !['done', 'skipped'].includes(s.status)) return null;
     if (!mine.open) {
-      return h('button', { key: 'reopen', class: 'second reopen', 'data-f': 'reopen', on: { click: () => { mine.open = true; render(); focusOn(`text:${reopenKey(s)}`); } } }, icon('back'), 'Mở lại bước này');
+      return h('button', { key: 'reopen', class: 'second reopen', 'data-f': 'reopen', on: { click: () => { mine.open = true; render(); focusOn(`text:${reopenKey(s)}`); } } }, icon('back'), 'Reopen this step');
     }
     const id = `text:${reopenKey(s)}`;
     const length = noteLength(mine.text);
     const later = rerunBy(run, s.id);
     return h('div', { key: 'reopen-form', class: 'note reopen-form' },
-      h('label', { for: id }, 'Vì sao mở lại?'),
+      h('label', { for: id }, 'Why reopen it?'),
       h('span', { class: length > LIMITS.ownerNote ? 'count over' : 'count' }, `${length}/${LIMITS.ownerNote}`),
       h('textarea', { id, rows: '2', 'data-f': id, readonly: Boolean(mine.sending), init: { value: mine.text }, on: { input: (ev) => { mine.text = ev.target.value; mine.error = null; render(); } } }),
-      later.length > 0 && h('p', { key: 'later', class: 'hint' }, `Chạy lại cả: ${later.map((x) => x.title).join(', ')}`),
+      later.length > 0 && h('p', { key: 'later', class: 'hint' }, `Also run again: ${later.map((x) => x.title).join(', ')}`),
       mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error),
       h('div', { key: 'buttons', class: 'buttons' },
-        h('button', { class: 'second go', disabled: Boolean(mine.sending) || length === 0, 'data-f': 'reopen-send', on: { click: (ev) => reopen(s, ev) } }, 'Mở lại'),
-        h('button', { class: 'plain link', 'data-f': 'reopen-cancel', on: { click: () => { mine.open = false; render(); focusOn('reopen'); } } }, 'Thôi')));
+        h('button', { class: 'second go', disabled: Boolean(mine.sending) || length === 0, 'data-f': 'reopen-send', on: { click: (ev) => reopen(s, ev) } }, 'Reopen'),
+        h('button', { class: 'plain link', 'data-f': 'reopen-cancel', on: { click: () => { mine.open = false; render(); focusOn('reopen'); } } }, 'Cancel')));
   }
 
   function detail(at) {
@@ -1005,38 +1006,38 @@ function start() {
     const decisions = run.decisions.filter((d) => d.step === id);
     const after = run.steps.filter((x) => x.deps.includes(id)).map((x) => x.id);
     const many = (s?.try ?? 1) > 1;
-    return h('aside', { key: `detail:${run.id}:${id}`, class: 'detail', 'aria-label': 'Chi tiết bước' },
+    return h('aside', { key: `detail:${run.id}:${id}`, class: 'detail', 'aria-label': 'Step details' },
       h('div', { class: 'bar' },
         h('h2', { tabindex: '-1', 'data-f': 'detail' }, s?.title ?? id),
         closeButton('close', closeStep)),
-      s ? h('p', { key: 'state', class: 'head' }, status(stepState(s), stepLabel(s)), many && h('span', { class: 'tag' }, `Lần ${s.try}`),
+      s ? h('p', { key: 'state', class: 'head' }, status(stepState(s), stepLabel(s)), many && h('span', { class: 'tag' }, `Try ${s.try}`),
         s.gate && gateTag(),
         s.startedAt && (s.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((s.endedAt ? ms(s.endedAt) : at) - ms(s.startedAt))))
-        : h('p', { key: 'state', class: 'text' }, 'Bước đã bỏ khỏi kế hoạch'),
+        : h('p', { key: 'state', class: 'text' }, 'This step was dropped from the plan'),
       s && h('dl', { key: 'facts' },
-        s.accept && fact('Đạt khi', s.accept),
-        s.proof.length > 0 && fact('Cần có', h('ul', { class: 'needs' }, s.proof.map((kind) => {
+        s.accept && fact('Done when', s.accept),
+        s.proof.length > 0 && fact('Needs', h('ul', { class: 'needs' }, s.proof.map((kind) => {
           const has = !missingProof(run, s).includes(kind);
           return h('li', { key: kind }, status(has ? 'done' : 'pending', LABELS.proof[kind]));
         }))),
-        reopenReason(run, s) && fact('Bạn mở lại vì', reopenReason(run, s)),
-        s.note && fact(s.status === 'done' ? 'Kết quả' : 'Ghi chú', s.note),
-        (s.evidence || filesOf(run, s).length > 0) && fact('Bằng chứng', s.evidence && evidence(s.evidence), fileList(run, filesOf(run, s))),
-        s.reason && fact('Lý do', s.reason),
-        s.actor && s.actor !== 'main' && fact('Người làm', s.actor),
-        s.deps.length > 0 && fact('Cần xong trước', links(s.deps)),
-        after.length > 0 && fact('Bước sau', links(after))),
+        reopenReason(run, s) && fact('You reopened it because', reopenReason(run, s)),
+        s.note && fact(s.status === 'done' ? 'Result' : 'Note', s.note),
+        (s.evidence || filesOf(run, s).length > 0) && fact('Evidence', s.evidence && evidence(s.evidence), fileList(run, filesOf(run, s))),
+        s.reason && fact('Reason', s.reason),
+        s.actor && s.actor !== 'main' && fact('Done by', s.actor),
+        s.deps.length > 0 && fact('Needs first', links(s.deps)),
+        after.length > 0 && fact('Next steps', links(after))),
       s && reopenBox(s),
-      decisions.length > 0 && h('section', { key: 'decisions' }, h('h3', null, 'Bạn quyết'), h('ul', { class: 'rows' }, decisions.map((d) => h('li', { key: d.id },
+      decisions.length > 0 && h('section', { key: 'decisions' }, h('h3', null, 'Your decisions'), h('ul', { class: 'rows' }, decisions.map((d) => h('li', { key: d.id },
         h('span', null, d.q),
-        h('b', { class: d.status === 'open' ? 'wait' : null }, d.status === 'open' ? LABELS.waiting : d.status === 'void' ? 'Không cần chốt nữa' : answerText(d)),
+        h('b', { class: d.status === 'open' ? 'wait' : null }, d.status === 'open' ? LABELS.waiting : d.status === 'void' ? 'No longer needs a decision' : answerText(d)),
         d.status !== 'open' && diffOf(run, d) && diffBox(run, diffOf(run, d)))))),
       cards.length > 0 && h('section', { key: 'cards' }, h('h3', null, 'Agent'), h('ul', { class: 'rows' }, cards.map((a) => h('li', { key: a.id },
-        h('span', { class: 'head' }, h('b', null, a.name), status(a.status, LABELS.agent[a.status]), many && h('span', { class: 'tag' }, `Lần ${a.try}`),
+        h('span', { class: 'head' }, h('b', null, a.name), status(a.status, LABELS.agent[a.status]), many && h('span', { class: 'tag' }, `Try ${a.try}`),
           (a.endedAt || run.status === 'active') && h('span', { class: 'age' }, duration((a.endedAt ? ms(a.endedAt) : at) - ms(a.startedAt)))),
         a.doing && h('span', { class: 'doing' }, a.doing))))),
       h('section', { key: 'history' }, history(run, id).map((t) => [
-        h('h3', { key: `t${t.try}` }, `Diễn biến${many ? ` lần ${t.try}` : ''}`),
+        h('h3', { key: `t${t.try}` }, `Activity${many ? `, try ${t.try}` : ''}`),
         h('ol', { key: `l${t.try}`, class: 'events' }, t.items.map((ev) => h('li', { 'data-e': ev.type },
           h('time', { datetime: ev.at }, clock(ev.at, at)),
           h('div', null, h('b', null, ev.label), ev.text && h('span', null, ev.text), ev.evidence && h('span', { class: 'proof' }, evidence(ev.evidence)))))),
@@ -1048,17 +1049,17 @@ function start() {
     const mine = stats && statText(stats.steps.find((x) => x.id === s.id), stats.used);
     return h('li', { key: s.id },
       h('span', { class: 'head' }, h('b', null, s.title), s.gate && gateTag(), proofTags(s.proof),
-        stats && slowestStep(stats) === s.id && h('span', { key: 'slow', class: 'tag slow' }, icon('clock'), 'Chậm nhất')),
-      s.accept && h('span', { key: 'accept', class: 'accept' }, `Đạt khi: ${s.accept}`),
+        stats && slowestStep(stats) === s.id && h('span', { key: 'slow', class: 'tag slow' }, icon('clock'), 'Slowest')),
+      s.accept && h('span', { key: 'accept', class: 'accept' }, `Done when: ${s.accept}`),
       mine && h('span', { key: 'stat', class: 'stat' }, mine));
   }));
   function flowVersions(flow, at) {
     const newest = [...flow.versions].reverse();
     return h('ul', { key: 'versions', class: 'rows' }, newest.map((v, i) => h('li', { key: v.n },
-      h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Đang dùng'), h('time', { datetime: v.at }, clock(v.at, at))),
+      h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Current'), h('time', { datetime: v.at }, clock(v.at, at))),
       h('span', null, v.why),
       flowChanges(newest[i + 1], v).map((text) => h('span', { class: 'change' }, text)),
-      i > 0 && h('button', { class: 'second', disabled: state.flowBusy, 'data-f': `revert:${v.n}`, on: { click: (ev) => revertFlow(flow.id, v.n, ev) } }, `Quay lại v${v.n}`))));
+      i > 0 && h('button', { class: 'second', disabled: state.flowBusy, 'data-f': `revert:${v.n}`, on: { click: (ev) => revertFlow(flow.id, v.n, ev) } }, `Go back to v${v.n}`))));
   }
 
   /** The flow beside the run that follows it. */
@@ -1069,42 +1070,42 @@ function start() {
         h('h2', { tabindex: '-1', 'data-f': 'flow-head' }, flow ? `Flow ${flowTitle(flow)}` : 'Flow'),
         closeButton('flow-close', toggleFlow)),
       state.flowError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.flowError),
-      !flow && h('p', { key: 'load', class: 'text' }, 'Đang tải'),
-      flow && link('flow-page', { view: 'flows', flowId: flow.id }, { class: 'all' }, 'Thống kê và các lần dùng'),
+      !flow && h('p', { key: 'load', class: 'text' }, 'Loading'),
+      flow && link('flow-page', { view: 'flows', flowId: flow.id }, { class: 'all' }, 'Numbers and runs'),
       flow && flowSteps(flow),
-      flow && h('section', { key: 'versions' }, h('h3', null, 'Các bản'), flowVersions(flow, at)));
+      flow && h('section', { key: 'versions' }, h('h3', null, 'Versions'), flowVersions(flow, at)));
   }
 
   /** One flow on its own page: steps with their numbers, versions, and the runs behind it. */
   function flowView(at) {
     const flow = state.flows.find((f) => f.id === state.flowId);
-    if (!flow) return h('p', { key: 'empty', class: 'empty', role: 'status' }, inProject(state.flows).length ? 'Không có flow này' : 'Chưa có flow nào. Agent lưu flow khi đóng run.');
+    if (!flow) return h('p', { key: 'empty', class: 'empty', role: 'status' }, inProject(state.flows).length ? 'No such flow' : 'No flows yet. An agent saves one when it closes a run.');
     const stats = state.stats?.id === flow.id ? state.stats : null;
     const version = flow.versions.at(-1);
     return [
       h('section', { key: 'goal', class: 'run' },
         h('p', { class: 'crumb' }, icon('folder'), projectName(flow.project)),
         h('h1', { tabindex: '-1', 'data-f': 'flow-head' }, `Flow ${flowTitle(flow)}`),
-        h('p', { class: 'meta' }, h('span', { class: 'tag' }, `${version.steps.length} bước`),
-          stats && h('span', { key: 'used', class: 'spent' }, stats.used ? `Đã chạy theo ${stats.used} lần` : 'Chưa có lần nào chạy theo'))),
+        h('p', { class: 'meta' }, h('span', { class: 'tag' }, plural(version.steps.length, 'step')),
+          stats && h('span', { key: 'used', class: 'spent' }, stats.used ? `Used by ${plural(stats.used, 'run')}` : 'Not used yet'))),
       state.flowError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.flowError),
       h('div', { key: 'work', class: 'flow-page' },
         h('section', { class: 'panel', 'aria-labelledby': 'flow-steps' },
-          h('div', { class: 'title-bar' }, h('h2', { id: 'flow-steps' }, 'Các bước')),
-          stats?.used > 0 && stats.used < STATS_MIN && h('p', { key: 'few', class: 'hint' }, `Thống kê mới có ${stats.used} lần chạy, từ ${STATS_MIN} lần mới so nhanh chậm.`),
+          h('div', { class: 'title-bar' }, h('h2', { id: 'flow-steps' }, 'Steps')),
+          stats?.used > 0 && stats.used < STATS_MIN && h('p', { key: 'few', class: 'hint' }, `Only ${plural(stats.used, 'run')} so far; steps are compared from ${STATS_MIN} on.`),
           flowSteps(flow, stats)),
         h('div', { key: 'aside' },
           h('section', { class: 'panel', 'aria-labelledby': 'flow-runs' },
-            h('div', { class: 'title-bar' }, h('h2', { id: 'flow-runs' }, 'Các lần dùng')),
+            h('div', { class: 'title-bar' }, h('h2', { id: 'flow-runs' }, 'Runs')),
             stats && h('ul', { class: 'rows' }, stats.runs.map((r) => h('li', { key: r.id },
               link(`used:${r.id}`, { view: 'runs', sel: r.id }, null, r.goal),
-              h('span', { class: 'change' }, [LABELS.run[r.status], r.base ? `theo v${r.base}` : 'lần đầu', r.saved && `lưu v${r.saved}`, clock(r.updatedAt, at)].filter(Boolean).join(' · ')))))),
+              h('span', { class: 'change' }, [LABELS.run[r.status], r.base ? `from v${r.base}` : 'first time', r.saved && `saved v${r.saved}`, clock(r.updatedAt, at)].filter(Boolean).join(' · ')))))),
           h('section', { class: 'panel', 'aria-labelledby': 'flow-versions' },
-            h('div', { class: 'title-bar' }, h('h2', { id: 'flow-versions' }, 'Các bản')), flowVersions(flow, at)))),
+            h('div', { class: 'title-bar' }, h('h2', { id: 'flow-versions' }, 'Versions')), flowVersions(flow, at)))),
     ];
   }
 
-  const PROPOSAL_NAMES = { add: 'Thêm luật', change: 'Đổi luật', drop: 'Bỏ luật' };
+  const PROPOSAL_NAMES = { add: 'Add a rule', change: 'Change a rule', drop: 'Drop a rule' };
   const ownerField = (mine, id, label, max, hint) => [
     h('label', { key: 'label', for: id }, label, hint && h('small', null, hint)),
     h('span', { key: 'count', class: noteLength(mine.text) > max ? 'count over' : 'count' }, `${noteLength(mine.text)}/${max}`),
@@ -1118,23 +1119,23 @@ function start() {
     const mine = draft(key);
     const send = (action) => ({ click: (ev) => {
       const note = cleanNote(mine.text);
-      if (action === 'refuse' && !note) { mine.error = 'Ghi lý do rồi bấm lại "Từ chối"'; render(); focusOn(`text:${key}`); return; }
+      if (action === 'refuse' && !note) { mine.error = 'Write a reason, then press "Decline" again'; render(); focusOn(`text:${key}`); return; }
       act(book.project, { action, proposal: x.id, note: action === 'refuse' ? note : null }, ev, { mine });
     } });
     return h('article', { key, class: 'decision proposal', 'aria-labelledby': `q-${key}` },
       h('span', { key: 'icon', class: 'sign' }, icon('rule')),
-      h('p', { key: 'where', class: 'where' }, far && h('b', { key: 'project' }, nameOf(book.project)), h('span', { class: 'tag' }, PROPOSAL_NAMES[x.action]), runLink(`from:${key}`, x.run), h('span', null, `${duration(at - ms(x.at))} trước`)),
+      h('p', { key: 'where', class: 'where' }, far && h('b', { key: 'project' }, nameOf(book.project)), h('span', { class: 'tag' }, PROPOSAL_NAMES[x.action]), runLink(`from:${key}`, x.run), h('span', null, `${duration(at - ms(x.at))} ago`)),
       h('h3', { key: 'q', id: `q-${key}` }, x.text ?? x.was),
-      x.action === 'change' && h('p', { key: 'was', class: 'why' }, `Đang là: ${x.was}`),
+      x.action === 'change' && h('p', { key: 'was', class: 'why' }, `Now: ${x.was}`),
       h('p', { key: 'why', class: 'why' }, x.why),
       h('div', { key: 'options', class: 'options permit' },
-        h('button', { class: 'option yes', disabled: state.bookBusy, 'data-f': `${key}:yes`, on: send('accept') }, h('b', null, 'Duyệt')),
-        h('button', { class: 'option', disabled: state.bookBusy, 'data-f': `${key}:no`, on: send('refuse') }, h('b', null, 'Từ chối'))),
-      h('div', { key: 'note', class: 'note' }, ownerField(mine, `text:${key}`, 'Lý do', LIMITS.ownerNote, 'chỉ cần khi từ chối')),
+        h('button', { class: 'option yes', disabled: state.bookBusy, 'data-f': `${key}:yes`, on: send('accept') }, h('b', null, 'Approve')),
+        h('button', { class: 'option', disabled: state.bookBusy, 'data-f': `${key}:no`, on: send('refuse') }, h('b', null, 'Decline'))),
+      h('div', { key: 'note', class: 'note' }, ownerField(mine, `text:${key}`, 'Reason', LIMITS.ownerNote, 'only needed to decline')),
       mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error));
   }
   const proposalSection = (list, at, far) => list.length > 0 && h('section', { key: 'proposals', class: 'decide', 'aria-labelledby': 'proposals' },
-    h('h2', { id: 'proposals' }, 'Agent đề xuất luật', list.length > 1 && h('span', { class: 'badge' }, list.length)),
+    h('h2', { id: 'proposals' }, 'Rules proposed by agents', list.length > 1 && h('span', { class: 'badge' }, list.length)),
     h('div', { class: 'decisions' }, list.map((item) => proposalCard(item, at, far))));
 
   function ruleRow(book, r) {
@@ -1144,20 +1145,20 @@ function start() {
     if (!mine.open) {
       return h('li', { key: r.id }, h('span', { class: 'head' }, h('b', null, r.text),
         h('span', { class: 'acts' },
-          h('button', { class: 'plain more', 'data-f': key, 'aria-label': `Sửa: ${r.text}`, on: { click: () => { Object.assign(mine, { open: true, text: r.text }); render(); focusOn(`text:${key}`); } } }, 'Sửa'),
-          h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `drop:${key}`, 'aria-label': `Bỏ: ${r.text}`, on: { click: (ev) => act(book.project, { action: 'drop', rule: r.id }, ev) } }, 'Bỏ'))));
+          h('button', { class: 'plain more', 'data-f': key, 'aria-label': `Edit: ${r.text}`, on: { click: () => { Object.assign(mine, { open: true, text: r.text }); render(); focusOn(`text:${key}`); } } }, 'Edit'),
+          h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `drop:${key}`, 'aria-label': `Dropped: ${r.text}`, on: { click: (ev) => act(book.project, { action: 'drop', rule: r.id }, ev) } }, 'Drop'))));
     }
-    return h('li', { key: `${r.id}:edit` }, h('div', { class: 'note reopen-form' }, ownerField(mine, `text:${key}`, 'Sửa luật', LIMITS.rule),
+    return h('li', { key: `${r.id}:edit` }, h('div', { class: 'note reopen-form' }, ownerField(mine, `text:${key}`, 'Edit the rule', LIMITS.rule),
       mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error),
       h('div', { key: 'buttons', class: 'buttons' },
-        h('button', { class: 'second go', disabled: state.bookBusy || !text || text === r.text, 'data-f': `save:${key}`, on: { click: (ev) => act(book.project, { action: 'change', rule: r.id, text }, ev, { mine, focus: key }) } }, 'Lưu'),
-        h('button', { class: 'plain link', 'data-f': `stop:${key}`, on: { click: () => { Object.assign(mine, { open: false, error: null }); render(); focusOn(key); } } }, 'Thôi'))));
+        h('button', { class: 'second go', disabled: state.bookBusy || !text || text === r.text, 'data-f': `save:${key}`, on: { click: (ev) => act(book.project, { action: 'change', rule: r.id, text }, ev, { mine, focus: key }) } }, 'Save'),
+        h('button', { class: 'plain link', 'data-f': `stop:${key}`, on: { click: () => { Object.assign(mine, { open: false, error: null }); render(); focusOn(key); } } }, 'Cancel'))));
   }
 
   /** Rules and memos of one project. */
   function rulesView(at) {
     const path = state.book;
-    if (!path) return h('p', { key: 'empty', class: 'empty', role: 'status' }, 'Chưa có dự án nào');
+    if (!path) return h('p', { key: 'empty', class: 'empty', role: 'status' }, 'No projects yet');
     const book = bookOf(path);
     const rules = book.rules.at(-1)?.rules ?? [];
     const versions = [...book.rules].reverse();
@@ -1167,34 +1168,34 @@ function start() {
     return [
       h('section', { key: 'goal', class: 'run' },
         h('p', { class: 'crumb' }, icon('folder'), nameOf(path)),
-        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Luật và ghi nhớ')),
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Rules and memos')),
       state.bookError && h('p', { key: 'error', class: 'error', role: 'alert' }, state.bookError),
       proposalSection(openProposals([book]), at),
       h('div', { key: 'work', class: 'flow-page' },
         h('div', { key: 'main' },
           h('section', { class: 'panel', 'aria-labelledby': 'rules' },
-            h('div', { class: 'title-bar' }, h('h2', { id: 'rules' }, 'Luật'), h('span', { class: 'hint' }, 'Mọi agent của dự án phải theo')),
+            h('div', { class: 'title-bar' }, h('h2', { id: 'rules' }, 'Rules'), h('span', { class: 'hint' }, 'Every agent of the project follows them')),
             rules.length > 0 && h('ol', { key: 'list', class: 'flow-steps rules' }, rules.map((r) => ruleRow(book, r))),
-            h('div', { key: 'add', class: 'note reopen-form' }, ownerField(mine, 'new-rule', 'Thêm luật', LIMITS.rule),
+            h('div', { key: 'add', class: 'note reopen-form' }, ownerField(mine, 'new-rule', 'New rule', LIMITS.rule),
               mine.error && h('p', { key: 'error', class: 'error', role: 'alert' }, mine.error),
-              h('div', { key: 'buttons', class: 'buttons' }, h('button', { class: 'second go', disabled: state.bookBusy || !text, 'data-f': 'add-rule', on: { click: (ev) => act(path, { action: 'add', text }, ev, { mine, focus: 'new-rule' }) } }, 'Thêm')))),
+              h('div', { key: 'buttons', class: 'buttons' }, h('button', { class: 'second go', disabled: state.bookBusy || !text, 'data-f': 'add-rule', on: { click: (ev) => act(path, { action: 'add', text }, ev, { mine, focus: 'new-rule' }) } }, 'Add')))),
           versions.length > 0 && h('section', { key: 'versions', class: 'panel', 'aria-labelledby': 'rule-versions' },
-            h('div', { class: 'title-bar' }, h('h2', { id: 'rule-versions' }, 'Các bản')),
+            h('div', { class: 'title-bar' }, h('h2', { id: 'rule-versions' }, 'Versions')),
             h('ul', { class: 'rows' }, versions.map((v, i) => h('li', { key: v.n },
-              h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Đang dùng'), h('time', { datetime: v.at }, clock(v.at, at))),
+              h('span', { class: 'head' }, h('b', null, `v${v.n}`), i === 0 && h('span', { class: 'tag' }, 'Current'), h('time', { datetime: v.at }, clock(v.at, at))),
               h('span', null, v.why),
               (i + 1 < versions.length || v.n === 1) && ruleChanges(versions[i + 1], v).map((line) => h('span', { class: 'change' }, line)),
-              i > 0 && h('button', { class: 'second', disabled: state.bookBusy, 'data-f': `rules-revert:${v.n}`, on: { click: (ev) => act(path, { action: 'revert', to: v.n }, ev) } }, `Quay lại v${v.n}`)))))),
+              i > 0 && h('button', { class: 'second', disabled: state.bookBusy, 'data-f': `rules-revert:${v.n}`, on: { click: (ev) => act(path, { action: 'revert', to: v.n }, ev) } }, `Go back to v${v.n}`)))))),
         h('section', { key: 'memos', class: 'panel', 'aria-labelledby': 'memos' },
-          h('div', { class: 'title-bar' }, h('h2', { id: 'memos' }, 'Ghi nhớ của agent'), h('span', { class: 'hint' }, `Không ai mở ${MEMO_DAYS} ngày thì hết hạn`)),
-          memos.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Chưa có gì'),
+          h('div', { class: 'title-bar' }, h('h2', { id: 'memos' }, 'Memos of agents'), h('span', { class: 'hint' }, `Expire when unopened for ${MEMO_DAYS} days`)),
+          memos.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Nothing yet'),
           h('ul', { key: 'list', class: 'rows' }, memos.map((m) => {
             const left = ms(m.expiresAt) - at;
             return h('li', { key: m.id },
-              h('span', { class: 'head' }, h('b', null, m.title), left <= 0 && h('span', { key: 'old', class: 'tag' }, 'Hết hạn'),
-                h('span', { class: 'acts' }, left <= 0 && h('button', { key: 'keep', class: 'plain more', disabled: state.bookBusy, 'data-f': `keep:${m.id}`, 'aria-label': `Giữ: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-keep', memo: m.id }, ev) } }, 'Giữ'), h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `memo:${m.id}`, 'aria-label': `Bỏ: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-drop', memo: m.id }, ev) } }, 'Bỏ'))),
+              h('span', { class: 'head' }, h('b', null, m.title), left <= 0 && h('span', { key: 'old', class: 'tag' }, 'Expired'),
+                h('span', { class: 'acts' }, left <= 0 && h('button', { key: 'keep', class: 'plain more', disabled: state.bookBusy, 'data-f': `keep:${m.id}`, 'aria-label': `Keep: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-keep', memo: m.id }, ev) } }, 'Keep'), h('button', { class: 'plain more', disabled: state.bookBusy, 'data-f': `memo:${m.id}`, 'aria-label': `Dropped: ${m.title}`, on: { click: (ev) => act(path, { action: 'memo-drop', memo: m.id }, ev) } }, 'Drop'))),
               h('span', null, m.text),
-              h('span', { class: 'change' }, [`đọc ${m.reads} lần`, left > 0 && `còn ${duration(left)}`].filter(Boolean).join(' · '), ' · ', runLink(`memo-run:${m.id}`, m.run)));
+              h('span', { class: 'change' }, [`opened ${plural(m.reads, 'time')}`, left > 0 && `expires in ${duration(left)}`].filter(Boolean).join(' · '), ' · ', runLink(`memo-run:${m.id}`, m.run)));
           })))),
     ];
   }
@@ -1237,24 +1238,24 @@ function start() {
     const facts = [!state.project && nameOf(projectOf(run)), flowText(run)?.name ?? run.kind];
     return h('li', { key: run.id, class: 'card', 'data-lane': lane },
       h('p', { class: 'facts' }, h('span', null, facts.filter(Boolean).join(' · ')),
-        lane !== 'done' && at - ms(run.updatedAt) < LIVE_MS && h('i', { key: 'beat', class: 'beat', title: 'Vừa hoạt động' })),
+        lane !== 'done' && at - ms(run.updatedAt) < LIVE_MS && h('i', { key: 'beat', class: 'beat', title: 'Active just now' })),
       link(`card:${run.id}`, { view: 'runs', sel: run.id }, { class: 'goal' }, run.goal),
       lane !== 'done' && bar(columns(run.steps).flat().map(stepState)),
-      idle !== null && h('p', { key: 'idle', class: 'quiet' }, `Có thể kẹt: ${steps.some((s) => s.status === 'failed') ? '' : 'không bước nào chạy, '}im ${duration(idle * MIN)}`),
+      idle !== null && h('p', { key: 'idle', class: 'quiet' }, `Maybe stuck: ${steps.some((s) => s.status === 'failed') ? '' : 'no step is running, '}quiet for ${duration(idle * MIN)}`),
       steps.length > 0 && h('ul', { key: 'steps', class: 'now' }, steps.map((s) => {
         const quiet = silentMinutes(run, s, at);
         return h('li', { key: s.id },
           h('button', { class: 'plain', 'data-f': `cardstep:${run.id}:${s.id}`, on: { click: () => openStep(s.id, run) } }, status(stepState(s), s.title), h('span', { class: 'sr' }, stepLabel(s))),
           s.status === 'running' && !s.waiting && h('span', { key: 'age', class: 'age' }, duration(at - ms(s.startedAt))),
-          quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `Có thể kẹt: im ${duration(quiet * MIN)}`),
+          quiet !== null && h('p', { key: 'quiet', class: 'quiet' }, `Maybe stuck: quiet for ${duration(quiet * MIN)}`),
           s.status === 'failed' && s.reason && h('p', { key: 'reason', class: 'reason' }, s.reason));
       })),
       agents.length > 0 && h('ul', { key: 'agents', class: 'agents', 'aria-label': `${agents.length} agent` }, agents.slice(0, CARD_AGENTS).map((a) => h('li', { key: a.id },
         h('b', null, a.name), h('span', { class: 'age' }, duration(at - ms(a.startedAt))),
-        h('span', { class: 'doing' }, a.doing ?? 'chưa báo đang làm gì')))),
+        h('span', { class: 'doing' }, a.doing ?? 'has not said what it is doing')))),
       agents.length > CARD_AGENTS && h('p', { key: 'more', class: 'hint' }, `+${agents.length - CARD_AGENTS} agent`),
       nudge(run, at),
-      h('p', { class: 'foot' }, `${run.progress.done}/${run.progress.total} bước · ${duration(spent(run, at))}`,
+      h('p', { class: 'foot' }, `${run.progress.done}/${plural(run.progress.total, 'step')} · ${duration(spent(run, at))}`,
         lane === 'done' && h('time', { key: 'end', datetime: finishedAt(run) }, clock(finishedAt(run), at))));
   }
 
@@ -1268,15 +1269,15 @@ function start() {
     const lost = [...snaps.values()].filter((x) => !x.run).length;
     return [
       h('section', { key: 'goal', class: 'run' },
-        h('p', { class: 'crumb' }, icon('folder'), state.project ? nameOf(state.project) : 'Tất cả dự án'),
-        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Toàn cảnh')),
+        h('p', { class: 'crumb' }, icon('folder'), state.project ? nameOf(state.project) : 'All projects'),
+        h('h1', { tabindex: '-1', 'data-f': 'goal' }, 'Overview')),
       newsLine(runs, at),
-      h('div', { key: 'tiles', class: 'tiles', role: 'group', 'aria-label': 'Lọc theo trạng thái' }, LANES.map(({ id, name }) => h('button', {
+      h('div', { key: 'tiles', class: 'tiles', role: 'group', 'aria-label': 'Filter by state' }, LANES.map(({ id, name }) => h('button', {
         key: id, class: 'tile', 'data-lane': id, 'data-some': byLane.get(id).length > 0, 'data-f': `lane:${id}`, 'aria-pressed': String(only === id), on: { click: () => pick(id) },
       }, h('b', null, byLane.get(id).length), h('span', null, name)))),
-      lost > 0 && h('p', { key: 'unread', class: 'error', role: 'status' }, `Không đọc được ${lost} run`),
+      lost > 0 && h('p', { key: 'unread', class: 'error', role: 'status' }, `Could not read ${plural(lost, 'run')}`),
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
-        h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
+        h('h2', { id: 'decide' }, 'Needs your decision', open > 1 && h('span', { class: 'badge' }, open)),
         h('div', { class: 'decisions' }, asked.map(({ run, d }) => decisionCard(run, d, at, true)))),
       !only && proposalSection(openProposals(inProject(state.books)), at, !state.project),
       h('div', { key: 'board', class: only ? 'board one' : 'board' }, shownLanes.map(({ id, name }) => {
@@ -1284,8 +1285,8 @@ function start() {
         const list = only ? all : all.slice(0, LANE_SHORT);
         return h('section', { key: id, class: all.length ? 'lane' : 'lane none', 'aria-label': name },
           h('h2', null, name),
-          all.length > 0 ? h('ul', null, list.map((run) => runCard(run, id, at))) : only && h('p', { key: 'none', class: 'hint' }, 'Không có run nào'),
-          list.length < all.length && h('button', { key: 'more', class: 'plain more', 'data-f': `more:${id}`, on: { click: () => { pick(id); focusOn(`lane:${id}`); } } }, `Xem hết ${all.length}`));
+          all.length > 0 ? h('ul', null, list.map((run) => runCard(run, id, at))) : only && h('p', { key: 'none', class: 'hint' }, 'No runs'),
+          list.length < all.length && h('button', { key: 'more', class: 'plain more', 'data-f': `more:${id}`, on: { click: () => { pick(id); focusOn(`lane:${id}`); } } }, `Show all ${all.length}`));
       })),
       homeFeed(only ? byLane.get(only) : runs, at),
     ];
@@ -1309,28 +1310,28 @@ function start() {
   function newsLine(runs, at) {
     const { since } = state.visit;
     const { done, failed, asked } = missed(runs, since);
-    const counts = [done.length && `${done.length} xong`, failed.length && `${failed.length} lỗi`, asked && `${asked} chờ bạn`].filter(Boolean);
+    const counts = [done.length && `${done.length} done`, failed.length && `${failed.length} failed`, asked && `${asked} waiting for you`].filter(Boolean);
     if (!counts.length) return null;
     const links = [
       ...failed.map(({ run, step }) => link(`news:${run.id}:${step.id}`, { view: 'runs', sel: run.id }, { 'data-s': 'failed' }, `${run.goal}: ${step.title}`)),
       ...done.map((run) => link(`news:${run.id}`, { view: 'runs', sel: run.id }, { 'data-s': 'done' }, run.goal)),
     ];
-    return h('section', { key: 'news', class: 'news', 'aria-label': 'Từ lần trước bạn xem' },
-      h('p', null, h('span', null, `Từ lần trước bạn xem, ${duration(at - since)} trước: `), h('b', null, counts.join(', '))),
+    return h('section', { key: 'news', class: 'news', 'aria-label': 'Since your last visit' },
+      h('p', null, h('span', null, `Since your last visit, ${duration(at - since)} ago: `), h('b', null, counts.join(', '))),
       closeButton('news-close', () => { seen(true); render(); focusOn('goal'); }),
-      links.length > 0 && h('ul', null, links.slice(0, NEWS_MAX).map((x) => h('li', { key: x.props.key }, x)), links.length > NEWS_MAX && h('li', { key: 'more', class: 'hint' }, `và ${links.length - NEWS_MAX} việc khác`)));
+      links.length > 0 && h('ul', null, links.slice(0, NEWS_MAX).map((x) => h('li', { key: x.props.key }, x)), links.length > NEWS_MAX && h('li', { key: 'more', class: 'hint' }, `and ${links.length - NEWS_MAX} more`)));
   }
 
   function homeFeed(runs, at) {
     const all = mergedFeed(runs, state.feedKind);
     const list = all.slice(0, state.feedAll ? HOME_FEED_MAX : FEED_SHORT);
-    const kinds = { all: 'Tất cả', ask: 'Chốt', fail: 'Lỗi' };
+    const kinds = { all: 'All', ask: 'Decisions', fail: 'Failures' };
     return h('section', { key: 'feed', class: 'panel', 'aria-labelledby': 'feed' },
-      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Diễn biến'),
-        h('div', { class: 'tabs', role: 'group', 'aria-label': 'Lọc diễn biến' }, Object.entries(kinds).map(([kind, name]) => h('button', {
+      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Activity'),
+        h('div', { class: 'tabs', role: 'group', 'aria-label': 'Filter the activity' }, Object.entries(kinds).map(([kind, name]) => h('button', {
           key: kind, class: 'plain', 'data-f': `kind:${kind}`, 'aria-pressed': String(state.feedKind === kind), on: { click: () => { Object.assign(state, { feedKind: kind, feedAll: false }); render(); } },
         }, name)))),
-      all.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Chưa có gì'),
+      all.length === 0 && h('p', { key: 'none', class: 'hint' }, 'Nothing yet'),
       h('ol', { key: 'list', class: 'feed' }, list.map((ev) => h('li', { key: ev.key, 'data-e': ev.type },
         h('i', { class: 'mark' }, icon(EVENT_ICONS[ev.type] ?? 'note')),
         h('p', null, h('b', null, ev.label),
@@ -1339,7 +1340,7 @@ function start() {
           h('span', { class: 'of' }, !state.project && `${nameOf(projectOf(ev.run))} · `, link(`of:${ev.key}`, { view: 'runs', sel: ev.run.id }, null, ev.run.goal))),
         h('time', { datetime: ev.at }, clock(ev.at, at))))),
       all.length > FEED_SHORT && h('button', { key: 'more', class: 'plain more', 'data-f': 'feed', on: { click: () => { state.feedAll = !state.feedAll; render(); } } },
-        state.feedAll ? 'Thu gọn' : all.length > HOME_FEED_MAX ? `Xem ${HOME_FEED_MAX} dòng mới nhất` : `Xem hết ${all.length}`));
+        state.feedAll ? 'Show less' : all.length > HOME_FEED_MAX ? `Show the newest ${HOME_FEED_MAX}` : `Show all ${all.length}`));
   }
 
   function runView() {
@@ -1361,24 +1362,24 @@ function start() {
             ? h('button', { class: 'tag flow', 'data-f': 'flow', 'aria-expanded': String(state.flowOpen), on: { click: toggleFlow } }, icon('flow'), flow.name)
             : h('span', { class: 'tag' }, run.kind),
           h('span', { class: 'spent' }, icon('clock'), duration(spent(run, at))),
-          h('b', { class: 'count' }, `${run.progress.done}/${run.progress.total} bước`)),
+          h('b', { class: 'count' }, `${run.progress.done}/${plural(run.progress.total, 'step')}`)),
         bar(cols.flat().map(stepState)),
         flow?.change && h('p', { key: 'change', class: 'text change' }, flow.change),
         why && h('p', { key: 'why', class: 'text reason' }, why),
         !state.step && nudge(run, at)),
       asked.length > 0 && h('section', { key: 'decide', class: 'decide', 'aria-labelledby': 'decide' },
-        h('h2', { id: 'decide' }, 'Cần bạn chốt', open > 1 && h('span', { class: 'badge' }, open)),
+        h('h2', { id: 'decide' }, 'Needs your decision', open > 1 && h('span', { class: 'badge' }, open)),
         h('div', { class: 'decisions' }, asked.map(({ d }) => decisionCard(run, d, at)))),
       h('div', { key: 'work', class: panel ? 'work split' : 'work' },
         h('div', { key: 'body', class: 'body' },
           h('section', { class: 'panel', 'aria-labelledby': 'steps' },
-            h('div', { class: 'title-bar' }, h('h2', { id: 'steps' }, 'Các bước'),
-              state.before > 0 && h('button', { key: 'before', class: 'plain more', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} chặng trước`),
-              state.after > 0 && h('button', { key: 'after', class: 'plain more', 'data-f': 'after', on: { click: showLast } }, `${state.after} chặng sau →`)),
+            h('div', { class: 'title-bar' }, h('h2', { id: 'steps' }, 'Steps'),
+              state.before > 0 && h('button', { key: 'before', class: 'plain more', 'data-f': 'before', on: { click: showFirst } }, `← ${state.before} earlier`),
+              state.after > 0 && h('button', { key: 'after', class: 'plain more', 'data-f': 'after', on: { click: showLast } }, `${state.after} later →`)),
             h('div', { key: 'graph', class: 'graph', on: { scroll: countHidden } }, h('div', { class: 'canvas' },
               h('svg', { raw: true, class: 'edges', 'aria-hidden': 'true' }),
               h('ol', { class: 'cols' }, cols.map((col, i) => h('li', {
-                key: i, class: columnClass(col), 'aria-label': `Chặng ${i + 1}`,
+                key: i, class: columnClass(col), 'aria-label': `Stage ${i + 1}`,
               }, h('ul', null, col.map((s) => stepCard(s, at, near))))))))),
           feedPanel(at)),
         panel),
@@ -1389,9 +1390,9 @@ function start() {
     const all = feed(state.run);
     const list = state.feedAll ? all : all.slice(0, FEED_SHORT);
     return h('section', { key: 'feed', class: 'panel', 'aria-labelledby': 'feed' },
-      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Diễn biến'),
+      h('div', { class: 'title-bar' }, h('h2', { id: 'feed' }, 'Activity'),
         all.length > FEED_SHORT && h('button', { class: 'plain more', 'data-f': 'feed', on: { click: () => { state.feedAll = !state.feedAll; render(); } } },
-          state.feedAll ? 'Thu gọn' : `Xem hết ${all.length}`)),
+          state.feedAll ? 'Show less' : `Show all ${all.length}`)),
       h('ol', { class: 'feed' }, list.map((ev) => h('li', { key: ev.key, 'data-e': ev.type },
         h('i', { class: 'mark' }, icon(EVENT_ICONS[ev.type] ?? 'note')),
         h('p', null, h('b', null, ev.label),
@@ -1439,7 +1440,7 @@ function start() {
     if (document.title !== title) document.title = title;
     const count = totalOpen(runs);
     setIcon(count);
-    const say = count ? `Cần bạn chốt: ${count}` : '';
+    const say = count ? `Needs your decision: ${count}` : '';
     if (say !== spoken) { spoken = say; $('say').textContent = say; }
   }
 

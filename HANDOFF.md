@@ -1,68 +1,70 @@
 # HANDOFF: stepgate
 
-Cập nhật: 27/12/2026. Đọc file này trước, rồi `docs/SPEC.md` (contract) và `README.md` (cách dùng).
+Updated: 27 Dec 2026. Read this first, then `docs/SPEC.md` (contract) and `README.md` (use).
 
-## Tình hình
-MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đúng thứ tự, chủ theo dõi và chốt trên http://127.0.0.1:4517.
-Đang dùng thật ở dự án holysheet (chỉ thư mục chính, chưa cài ở các worktree).
+## State
+The MVP works. An agent writes its workflow with `wf`, code makes it keep the order, the owner watches and decides on http://127.0.0.1:4517.
+In real use in the project holysheet (main folder only, not in its worktrees).
 
-## Bối cảnh
-- Ưu tiên số 1 của chủ: chữ cực ngắn, đủ ý, đúng keyword. Giới hạn chặn bằng code (`LIMITS`), vượt là lỗi, không tự cắt.
-- Luật cho agent phải là nguyên tắc chung, không vá theo từng tình huống.
-- Chỉ server ghi dữ liệu; mỗi run một file JSON ở `~/.stepgate/runs`.
-- `src/contract.mjs` là nguồn duy nhất cho hằng số, giới hạn, câu lỗi. Đổi hành vi thì sửa cả `docs/SPEC.md` (test chặn quá 250 dòng, đang đủ 250).
-- Run thuộc phiên tạo nó; phiên khác nhận bằng `wf take`. Worker không bao giờ take.
-- Hook không báo hết mọi việc: `TaskStop` không bắn `SubagentStop`, nên thẻ được đóng ở `PostToolUse` của `TaskStop`.
-- Duyệt chỉ có giá trị cho đúng code lúc xin (`src/gitstate.mjs`): code đổi thì câu hỏi hoặc lần duyệt tự hết hiệu lực (`E_STALE`). Không kiểm nữa khi bước đã chạy; thư mục ngoài git thì không kiểm.
-- Luật và ghi nhớ (`docs/PROJECT.md`): theo dự án, ở `~/.stepgate/projects`. Agent đề xuất luật (`wf rule add`), chủ duyệt trên tab Luật mới có hiệu lực. Ghi nhớ (`wf memo add`) agent tự ghi, 14 ngày không ai mở thì hết hạn. SessionStart, `wf new`, `wf brief` đưa cho agent.
-- Flow (`docs/FLOWS.md`): mỗi dự án + loại việc có một quy trình lưu lại, nhiều bản, ở `~/.stepgate/flows`. `wf new` bắt đọc bản hiện tại, `wf finish` bắt chốt giữ, cải thiện hay không lưu. Lưu tự động, chủ quay lại bản cũ trên trang.
-- `accept` ("đạt khi") là chỗ ghi bài học vào bước đã có, để flow không phình ra. Bước có `accept` chỉ đóng được khi có file thật.
-- Bằng chứng (`docs/EVIDENCE.md`): `wf run` tự ghi output, mã thoát, commit; `--file` nhận ảnh, log. File nằm ở `~/.stepgate/files`. Chỉ ảnh được gửi như ảnh, còn lại là chữ thuần, vì trang này có nút Duyệt. `wf run` không được miễn guard.
-- Diff cạnh nút Duyệt: `codeFor` (server) làm việc với git trước khi vào hàng đợi, vì hook chờ ở đó. `filesOf` không tính diff, nên nó không thay được bằng chứng.
-- Toàn cảnh là trang mở đầu, chỉ có ở `web/app.js` (`homeView`), server không đổi. `laneOf` là luật chung cho ô số và cột. Thẻ chốt nhận `run` làm tham số, vì trang này hiện việc của nhiều run.
-- Giao diện (`web/`): danh sách run bên trái, thẻ chốt, các bước, `Diễn biến`. CSP cấm style inline và `url(`: icon là SVG trong `ICONS`, thanh tiến độ là từng đoạn. Nút Duyệt chỉ tô đậm khi không có lệnh lỗi và có file.
-- `proof` của bước: loại bằng chứng phải có (`log`, `image`), đi theo flow như `accept`.
-- Chủ mở lại bước đã xong (`reopenStep`), cả khi run đã đóng hoặc bước sau đang chạy. Lý do giữ trong sự kiện `reopen` tới khi bước xong lại. Agent biết ở lượt kế, không bị đánh thức.
-- Thống kê flow (`flowStats`) chỉ tính run có `base`: run tạo ra flow dùng id bước khác.
-- App macOS chỉ là vỏ của trang, thêm số chờ, thông báo, và báo lại một lần khi chờ quá 1 giờ (`WF_REMIND_S` để thử). Phải nằm ở `~/Applications`: từ `/tmp` macOS không cho thông báo. Trang bị che thì WebKit không vẽ, chụp màn hình sẽ thấy trống.
-- Guard: luật `{match, step}` chỉ mở khi bước cổng có tên khớp `step` đang chạy; luật chỉ có regex thì cổng nào cũng mở. Holysheet đang bật.
-- `UserPromptSubmit` nhắc agent đối chiếu workflow với thực tế mỗi khi chủ nhắn hoặc subagent nền báo về.
+## Context
+- First priority of the owner: texts extremely short, complete, exact keywords. Code enforces it (`LIMITS`): too long is an error, never cut.
+- Language: everything in English, also what agents write (skill, guide and hooks say so). Runs, flows and rules stored before that stay in Vietnamese. `GATE_RE` knows both languages.
+- Rules for agents must be general principles, not patches for one case.
+- Only the server writes data; one JSON file per run in `~/.stepgate/runs`.
+- `src/contract.mjs` is the only source of constants, limits and error texts. A change of behaviour also changes `docs/SPEC.md` (a test stops it above 250 lines, it is at 250).
+- A run belongs to the session that made it; another one takes it with `wf take`. A worker never does.
+- Hooks do not report everything: `TaskStop` fires no `SubagentStop`, so the card is closed at `PostToolUse` of `TaskStop`.
+- An approval holds only for the code at that moment (`src/gitstate.mjs`): when the code changes, the question or the approval ends by itself (`E_STALE`). Not checked once the step runs, nor outside git.
+- Rules and memos (`docs/PROJECT.md`): per project, in `~/.stepgate/projects`. An agent proposes a rule (`wf rule add`), it counts once the owner approves on the Rules tab. Memos (`wf memo add`) are written by agents and expire when unopened for 14 days. SessionStart, `wf new` and `wf brief` pass them on.
+- Flow (`docs/FLOWS.md`): per project and kind of job one saved workflow with versions, in `~/.stepgate/flows`. `wf new` makes the agent read the current version, `wf finish` asks to keep, improve or save none. Saved without asking; the owner can go back on the page.
+- `accept` ("done when") is where a lesson goes on a step that exists, so flows do not grow. A step with `accept` closes only with a real file.
+- Evidence (`docs/EVIDENCE.md`): `wf run` records output, exit code, commit; `--file` takes pictures and logs. Files are in `~/.stepgate/files`. Only pictures are served as pictures, the rest as plain text, because this page has an Approve button. `wf run` is not exempt from the guard.
+- Diff next to Approve: `codeFor` (server) works with git before the queue, because hooks wait there. `filesOf` leaves the diff out, so it never counts as evidence.
+- The overview is the first page and lives only in `web/app.js` (`homeView`). `laneOf` is the one rule for tiles and columns. A decision card takes `run` as an argument, since this page shows many runs.
+- Page (`web/`): runs on the left, decision cards, steps, `Activity`. The CSP forbids inline style and `url(`: icons are SVG in `ICONS`, the progress bar is made of segments. Approve is filled only when no command failed and there is a file.
+- `proof` of a step: kinds of evidence it must have (`log`, `image`), kept in the flow like `accept`.
+- The owner can reopen a done step (`reopenStep`), also in a closed run or while a later step runs. The reason stays in the `reopen` event until the step is done again. The agent hears it at its next turn, nothing wakes it.
+- Flow stats (`flowStats`) count only runs with `base`: the run that made the flow has other step ids.
+- The macOS app is a shell around the page, plus the count, notifications, and one reminder after 1 hour (`WF_REMIND_S` to try it). It must be in `~/Applications`: from `/tmp` macOS allows no notifications. WebKit does not draw a covered page, a screenshot of it is empty.
+- Guard: a rule `{match, step}` opens only while a gate whose title matches `step` runs; a regex alone opens with any gate. On in holysheet.
+- `UserPromptSubmit` reminds the agent to compare the workflow with reality when the owner writes or a background subagent reports.
 
-| Phần | File |
+| Part | File |
 |---|---|
-| Luật, trạng thái | `src/core.mjs`, `src/contract.mjs` |
-| Server, lưu trữ, CLI | `src/server.mjs`, `src/store.mjs`, `src/client.mjs`, `bin/wf.mjs` |
+| Rules of runs, state | `src/core.mjs`, `src/contract.mjs` |
+| Server, storage, CLI | `src/server.mjs`, `src/store.mjs`, `src/client.mjs`, `bin/wf.mjs` |
 | Flow | `src/flows.mjs`, `docs/FLOWS.md` |
-| Luật, ghi nhớ | `src/projects.mjs`, `docs/PROJECT.md` |
-| Bằng chứng, diff | `src/recorder.mjs`, `src/secrets.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
-| Trang web | `web/` |
-| App macOS | `mac/main.swift`, `mac/build.sh` (`npm run app`) |
-| Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
+| Project rules, memos | `src/projects.mjs`, `docs/PROJECT.md` |
+| Evidence, diff | `src/recorder.mjs`, `src/secrets.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
+| Page | `web/` |
+| macOS app | `mac/main.swift`, `mac/build.sh` (`npm run app`) |
+| Hooks, install | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
 | Antigravity | `src/antigravity.mjs`, `skill/antigravity.md`, `docs/ANTIGRAVITY.md` |
-| Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
+| Teaching agents | `skill/SKILL.md`, `src/guide.mjs` |
 
-## Đánh giá
+## Checked
 - `npm test`: 231/231.
-- Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
-- Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
-- Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.
-- Antigravity: đã chạy thật bằng `agy` 1.6.4 trên dự án tạm: tự tạo run, subagent, từ chối rồi duyệt cổng, lưu flow, guard chặn làm tắt, Stop chặn dừng. App và IDE chưa thử.
-- Chưa thử: chờ chốt nhiều giờ, `pi`, Safari/Firefox, việc 1-2 bước có bị tạo run thừa không.
-- Hạn chế đã biết:
-  - File chứng minh có làm, không chứng minh làm đúng: agent vẫn chọn lệnh và ảnh nào để nộp.
-  - Là cổng quy trình, không phải lớp bảo mật.
-  - Subagent foreground không hiện việc đang làm, trừ khi nó tự gọi `wf agent ... doing`.
-  - Trên điện thoại, bảng chi tiết che nút chốt, phải bấm "Đóng".
-  - Hook và lệnh `wf` trỏ thẳng vào thư mục này: dời thư mục thì tạo lại link và chạy lại `wf install`.
+- With real Claude, all passed: fix a bug with a prod gate and a server that dies halfway (a), R&D (b), Codex as worker (c), a job that does not mention `wf` (d), a Claude worker in another tab (e), three bugs in a row on one flow, the last from a worktree (f).
+- `TaskStop` and `UserPromptSubmit` came after that. Run again: a (with a prod gate); not b-e. `UserPromptSubmit` was tried for real in 2 situations, once each; `TaskStop` has only a unit test.
+- After evidence was added, a and f ran again. f passed; a missed one item: two subagents did not overlap, because the step "ask the owner" had `accept` and got `E_PROOF`. The skill has a line about it now, not run again. A real agent used `wf run`; `--file` with a screenshot has only automatic tests.
+- Antigravity: run for real with `agy` 1.6.4 in a temporary project: run, subagent, gate declined then approved, flow saved, guard against shortcuts, Stop hook. App and IDE not tried.
+- All these runs were with the Vietnamese texts. The English skill, guide and hooks have only automatic tests.
+- Not tried: hours of waiting for a decision, `pi`, Safari/Firefox, whether a job of 1-2 steps makes a needless run.
+- Known limits:
+  - A file proves that something was done, not that it was right: the agent still chooses which command and picture to hand in.
+  - It is a process gate, not a security layer.
+  - A foreground subagent does not show what it does, unless it calls `wf agent ... doing` itself.
+  - On a phone the details cover the decision buttons, press "Close".
+  - Hooks and the `wf` command point into this folder: after moving it, make the link again and run `wf install` again.
 
-## Việc tiếp theo
-1. Xem agent thật dùng luật và ghi nhớ ra sao: mới có test tự động.
-2. Chạy lại `npm run e2e -- a|b|c|d|e|f` (gọi model thật, tốn tiền), thêm kịch bản dừng subagent bằng `TaskStop`.
-3. Thử việc 1-2 bước và phiên chờ chốt nhiều giờ.
+## Next
+1. Run `npm run e2e -- a|b|c|d|e|f` again with the English texts (calls real models, costs money); add a case that stops a subagent with `TaskStop`.
+2. See how real agents use rules and memos: only automatic tests so far.
+3. Try a job of 1-2 steps and a session that waits for hours.
 
-## Lệnh hay dùng
+## Commands
 ```sh
 npm test
-wf install --project <dự án>   # chạy lại sau khi sửa skill/ hoặc danh sách hook
-wf stop && wf status           # nạp code server mới, dữ liệu giữ nguyên
+wf install --project <project>   # again after a change in skill/ or in the list of hooks
+wf stop && wf status             # load new server code, data stays
 ```

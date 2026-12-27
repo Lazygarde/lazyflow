@@ -25,10 +25,10 @@ test('checkText returns trimmed NFC text and counts graphemes', () => {
 
 test('checkText rejects, never shortens', () => {
   assert.throws(() => c.checkText('title', 'a'.repeat(41)), failsWith('E_LONG', {
-    field: 'title', length: 41, limit: 32, message: 'E_LONG title 41/32: viết lại ngắn hơn',
+    field: 'title', length: 41, limit: 32, message: 'E_LONG title 41/32: rewrite it shorter',
   }));
   assert.throws(() => c.checkText('title', 'a'.repeat(33), 's3'), failsWith('E_LONG', {
-    field: 'title', message: 'E_LONG s3.title 33/32: viết lại ngắn hơn',
+    field: 'title', message: 'E_LONG s3.title 33/32: rewrite it shorter',
   }));
   for (const bad of ['a\nb', 'a\tb', 'a\u0000b', 'a\u0085b', 'a\u2028b', 'a\u202eb', 'a\ud800b']) {
     assert.throws(() => c.checkText('note', bad), failsWith('E_LINE', { field: 'note' }));
@@ -80,7 +80,7 @@ test('error table is complete', () => {
   const err = new c.WfError('E_STATE', { ref: 'r7k2/s3.2', status: 'done', need: 'running' });
   assert.equal(err.name, 'WfError');
   assert.deepEqual(JSON.parse(JSON.stringify(err)), {
-    ref: 'r7k2/s3.2', status: 'done', need: 'running', code: 'E_STATE', message: 'E_STATE r7k2/s3.2: đang done, cần running',
+    ref: 'r7k2/s3.2', status: 'done', need: 'running', code: 'E_STATE', message: 'E_STATE r7k2/s3.2: is done, needs running',
   });
   assert.throws(() => new c.WfError('E_NOPE'), TypeError);
 });

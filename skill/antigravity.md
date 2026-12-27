@@ -1,6 +1,6 @@
 
-## 7. Trong Antigravity
-Mục 4, 5 viết theo Claude Code. Ở đây khác ba chỗ:
-- Chờ chủ: `run_command` với `wf wait <decision>`, `WaitMsBeforeAsync` 1000: lệnh tự chạy nền, chốt xong bạn được báo. Không gọi lại liên tục.
-- Subagent: `invoke_subagent` với `Role` = `[r7k2/s2.1] Sửa gộp giỏ`, dòng đầu `Prompt` = `Chạy wf brief r7k2/s2.1, báo bằng --as "Sửa gộp giỏ"`.
-- File JSON: `write_file` vào thư mục tạm, truyền `-f`.
+## 7. In Antigravity
+Sections 4 and 5 are written for Claude Code. Three things differ here:
+- Wait for the owner: `run_command` with `wf wait <decision>`, `WaitMsBeforeAsync` 1000: it goes to the background and you are told once it is answered. Do not poll.
+- Subagent: `invoke_subagent` with `Role` = `[r7k2/s2.1] Fix cart merge`, first line of `Prompt` = `Run wf brief r7k2/s2.1, report with --as "Fix cart merge"`.
+- JSON files: `write_file` to a temporary folder, pass `-f`.

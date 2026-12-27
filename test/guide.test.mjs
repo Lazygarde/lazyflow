@@ -46,11 +46,11 @@ test('guide and skill say what SPEC section 9 asks for', () => {
     for (const word of ['wf new', 'wf start', 'wf done', 'wf fail', 'wf plan', 'wf ask', 'wf wait', 'wf finish', 'wf flow save', 'wf run', '--file', '--keep', '--no-flow', 'accept', 'wf brief', 'run_in_background', '-f <file>', 'heredoc', 'gate', 'deps', 'network_access=true', '--as']) {
       assert.ok(text.includes(word), word);
     }
-    assert.match(text, /wf brief.*worker.*không `?wf new`?, không `?wf take/);
+    assert.match(text, /wf brief.*worker.*no `?wf new`?, no `?wf take/);
     const description = /description: `?(\[[^\n`]*)/.exec(text)[1];
     const [, ref, name] = c.AGENT_REF_RE.exec(description);
     c.parseRef(ref); c.checkText('agentName', name);
-    assert.ok(text.includes(`Chạy wf brief ${ref}, báo bằng --as "${name}"`), 'same ref and name in the prompt');
+    assert.ok(text.includes(`Run wf brief ${ref}, report with --as "${name}"`), 'same ref and name in the prompt');
     assert.equal(text, text.normalize('NFC'));
   }
 });
@@ -67,5 +67,5 @@ test('SKILL.md: frontmatter, mark, size', () => {
 test('README.md: size and example guard', () => {
   assert.ok(lineCount(readme) <= 100);
   for (const [, block] of readme.matchAll(/```json\n([\s\S]*?)```/g)) JSON.parse(block).guard.forEach((g) => [g.match ?? g, g.step ?? ''].forEach((re) => new RegExp(re, 'i')));
-  for (const word of ['wf install', 'wf uninstall', 'wf ui', '.stepgate.json', 'codex', 'pi', 'không phải lớp bảo mật', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
+  for (const word of ['wf install', 'wf uninstall', 'wf ui', '.stepgate.json', 'codex', 'pi', 'not a security layer', String(c.DEFAULT_PORT)]) assert.ok(readme.includes(word), word);
 });

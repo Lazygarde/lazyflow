@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DIFF_FILE_MAX, DIFF_MAX, TAIL_LINES, clip, parseDiff } from './contract.mjs';
+import { DIFF_FILE_MAX, DIFF_MAX, TAIL_LINES, clip, parseDiff, plural } from './contract.mjs';
 import { hideSecrets } from './secrets.mjs';
 
 const MAGIC = [
@@ -21,7 +21,7 @@ export function tailOf(bytes) {
   return lines.slice(-TAIL_LINES);
 }
 
-const CUT = (n) => `[đã cắt ${n} ký tự]\n`;
+const CUT = (n) => `[cut ${n} characters]\n`;
 /** Whole files while there is room; of the others the name stays. */
 function capDiff(text) {
   let room = DIFF_MAX;
@@ -39,11 +39,11 @@ function capDiff(text) {
 export function diffFile({ files, mixed, text }) {
   const parts = parseDiff(text);
   const sum = (key) => parts.reduce((n, f) => n + f[key], 0);
-  const more = mixed.length > 3 ? ` và ${mixed.length - 3} file khác` : '';
+  const more = mixed.length > 3 ? ` and ${mixed.length - 3} more` : '';
   return {
     bytes: Buffer.from(capDiff(hideSecrets(text))),
-    name: files ? `${files} file, +${sum('add')} −${sum('del')}` : 'Không đổi code',
-    tail: mixed.length ? [`Có cả phần sửa dở từ trước việc này: ${mixed.slice(0, 3).join(', ')}${more}`] : [],
+    name: files ? `${plural(files, 'file')}, +${sum('add')} −${sum('del')}` : 'No code changed',
+    tail: mixed.length ? [`Includes edits from before this job: ${mixed.slice(0, 3).join(', ')}${more}`] : [],
   };
 }
 

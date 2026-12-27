@@ -53,7 +53,7 @@ test('change and drop, limits, facts of one job, secrets', () => {
   assert.throws(() => propose(p, { action: 'drop', rule: 'l99' }), code('E_NO_RULE'));
   assert.throws(() => propose(p, { action: 'x' }), code('E_CMD'));
   assert.throws(() => propose(p, { text: 'Không dùng bản 1.2.3' }), code('E_FLOW_DETAIL'));
-  assert.throws(() => propose(p, { text: 'Dùng khoá [đã che]' }), code('E_SECRET'));
+  assert.throws(() => propose(p, { text: 'Dùng khoá [secret hidden]' }), code('E_SECRET'));
   assert.throws(() => propose(p, { text: 'x', why: '' }), code('E_EMPTY'));
   const change = propose(p, { action: 'change', rule: id, text: 'Chạy test và lint' });
   p = ownerAct(change.project, { action: 'accept', proposal: change.proposal.id }, T0);
@@ -104,8 +104,8 @@ test('memos: a cap on the live ones, and none with a secret', () => {
   assert.throws(() => memo(p, 'Nữa'), code('E_MEMO_FULL'));
   assert.equal(memo(p, 'Tên a 0', 'mới').project.memos.length, MEMOS_MAX);
   assert.equal(memo(p, 'Nữa', 'x', day(MEMO_DAYS)).memo.title, 'Nữa');
-  assert.throws(() => memo(P, 'Khoá', 'TOKEN=[đã che]'), code('E_SECRET'));
-  assert.match(projectLines(p, T0).at(-1), /và 25 mục, xem wf memo$/);
+  assert.throws(() => memo(P, 'Khoá', 'TOKEN=[secret hidden]'), code('E_SECRET'));
+  assert.match(projectLines(p, T0).at(-1), /and 25 more, see wf memo$/);
 });
 
 async function world(home = temp()) {
@@ -169,8 +169,8 @@ test('page: address, changes in words, proposals oldest first', () => {
   const at = { project: null, sel: null, view: 'rules', flowId: null, book: '/a b' };
   assert.deepEqual(readUrl(pageUrl(at)), at);
   assert.equal(readUrl('?rules=').book, null);
-  assert.deepEqual(ruleChanges({ rules: [{ id: 'a', text: '1' }, { id: 'b', text: '2' }] }, { rules: [{ id: 'b', text: '3' }, { id: 'c', text: '4' }] }), ['Thêm: 4', 'Bỏ: 1', 'Đổi: 2 → 3']);
-  assert.deepEqual(ruleChanges(undefined, { rules: [{ id: 'a', text: '1' }] }), ['Thêm: 1']);
+  assert.deepEqual(ruleChanges({ rules: [{ id: 'a', text: '1' }, { id: 'b', text: '2' }] }, { rules: [{ id: 'b', text: '3' }, { id: 'c', text: '4' }] }), ['Added: 4', 'Dropped: 1', 'Changed: 2 → 3']);
+  assert.deepEqual(ruleChanges(undefined, { rules: [{ id: 'a', text: '1' }] }), ['Added: 1']);
   const x = (id, status, n) => ({ id, status, at: day(n) });
   assert.deepEqual(openProposals([{ proposals: [x('p2', 'open', 2), x('p3', 'accepted', 0)] }, { proposals: [x('p1', 'open', 1)] }]).map(({ x: y }) => y.id), ['p1', 'p2']);
 });

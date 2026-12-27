@@ -149,7 +149,7 @@ test('bad requests', async () => {
   }
   const more = await cmd(port, 'new', { goal: '', kind: 'k'.repeat(13), steps: [{ id: 'a', title: 'x' }] });
   isError(more, 400, 'E_EMPTY');
-  assert.deepEqual(more.body.error.more, ['E_LONG kind 13/12: viết lại ngắn hơn']);
+  assert.deepEqual(more.body.error.more, ['E_LONG kind 13/12: rewrite it shorter']);
 });
 
 test('static files', async () => {
@@ -327,7 +327,7 @@ test('worker of another session: the run, its cards and the guard stay with the 
   assert.deepEqual([snap.session, snap.agents.find((a) => a.name === 'Con').status], ['main-1', 'running']);
   assert.deepEqual([await guard('main-1'), await guard('worker-1')], ['open', 'deny']);
   isError(await cmd(port, 'take', { run }), 400, 'E_USAGE');
-  assert.deepEqual((await cmd(port, 'take', { run }, { session: 'main-2' })).body.lines, [`${run} đã nhận`]);
+  assert.deepEqual((await cmd(port, 'take', { run }, { session: 'main-2' })).body.lines, [`${run} taken`]);
   assert.deepEqual([await guard('main-1'), await guard('main-2')], ['deny', 'open']);
 });
 

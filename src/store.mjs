@@ -119,7 +119,7 @@ export function openStore({ home, log, onWrite, onFlow = () => {}, onProject = (
     all: () => [...entries.values()],
     flow: flows.get,
     /** Flows of one project, or all; by kind. */
-    flows: (project = null) => flows.all().filter((f) => project === null || f.project === project).sort((a, b) => a.kind.localeCompare(b.kind, 'vi')),
+    flows: (project = null) => flows.all().filter((f) => project === null || f.project === project).sort((a, b) => a.kind.localeCompare(b.kind, 'en')),
     commitFlow: flows.commit,
     project: projects.get,
     projects: projects.all,

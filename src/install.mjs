@@ -86,12 +86,12 @@ function parseSettings(text, file) {
 /** What differs between the agents. `wanted(old, {guard, project, env})` returns the new settings, `without(old)` those without us. */
 const AGENTS = {
   claude: {
-    settings: '.claude/settings.local.json', skill: '.claude/skills/wf/SKILL.md', home: '.claude', open: 'mở phiên claude mới trong project',
+    settings: '.claude/settings.local.json', skill: '.claude/skills/wf/SKILL.md', home: '.claude', open: 'open a new claude session in the project',
     parse: parseSettings, view: diffEntries, text: claudeSkill,
     wanted: (old, { guard }) => withOurs(old, wantedEntries(guard)), without: withoutOurs,
   },
   antigravity: {
-    settings: '.agents/hooks.json', skill: '.agents/skills/wf/SKILL.md', home: '.gemini', open: 'mở hội thoại Antigravity mới trong project',
+    settings: '.agents/hooks.json', skill: '.agents/skills/wf/SKILL.md', home: '.gemini', open: 'open a new Antigravity conversation in the project',
     parse: parseHooks, view: diffHooks, text: () => claudeSkill() + readFileSync(join(ROOT, 'skill/antigravity.md'), 'utf8'),
     wanted: (old, options) => {
       const mine = antigravityHooks(options);
@@ -167,7 +167,7 @@ function diffLines(before, after) {
 
 /** One line per hook entry of ours: short, names the event, and never prints another setting. */
 function diffEntries(before, after) {
-  const line = ({ event, group }) => `${event} ${group.matcher ?? '(mọi lúc)'}: ${JSON.stringify(group.hooks[0])}`;
+  const line = ({ event, group }) => `${event} ${group.matcher ?? '(always)'}: ${JSON.stringify(group.hooks[0])}`;
   const a = ourEntries(before).map(line);
   const b = ourEntries(after).map(line);
   return [...a.filter((x) => !b.includes(x)).map((x) => `- ${x}`), ...b.filter((x) => !a.includes(x)).map((x) => `+ ${x}`)];
@@ -187,11 +187,11 @@ function locate(project, env, name, agent = 'claude') {
   const kind = AGENTS[agent];
   const home = realOrSame(env.HOME || homedir());
   const refuse = (what) => { throw new WfError('E_USAGE', { what }); };
-  if (!existsSync(project) || !statSync(project).isDirectory()) refuse(`${name} --project ${project} (không phải thư mục)`);
-  if (realpathSync(project) === home) refuse(`${name} ở thư mục home`);
+  if (!existsSync(project) || !statSync(project).isDirectory()) refuse(`${name} --project ${project} (not a folder)`);
+  if (realpathSync(project) === home) refuse(`${name} in the home folder`);
   const root = realOrSame(join(home, kind.home)) + sep;
   const [settings, skill] = [kind.settings, kind.skill].map((path) => realTarget(join(project, path)));
-  if ([settings, skill].some((file) => file.startsWith(root))) refuse(`${name} vào ~/${kind.home}`);
+  if ([settings, skill].some((file) => file.startsWith(root))) refuse(`${name} into ~/${kind.home}`);
   return { kind, settings, skill };
 }
 
@@ -221,7 +221,7 @@ function ask(stdin, stdout) {
     let answer = '';
     rl.once('line', (line) => { answer = line; rl.close(); });
     rl.once('close', () => resolve(/^y(es)?$/i.test(answer.trim())));
-    stdout.write('Ghi? (y/N) ');
+    stdout.write('Write? (y/N) ');
   });
 }
 
@@ -241,8 +241,8 @@ function settingsChange({ kind, settings: file }, before, old, next) {
   if (next === old) return [];
   const empty = Object.keys(next).length === 0;
   const view = kind.view(old, next);
-  if (!view.length) view.push('(bỏ hook trùng)');
-  if (before !== null && before.trimEnd() !== toText(old).trimEnd()) view.push('(cả file: định dạng lại, thụt 2 cách)');
+  if (!view.length) view.push('(duplicate hook removed)');
+  if (before !== null && before.trimEnd() !== toText(old).trimEnd()) view.push('(whole file: reformatted, 2 spaces)');
   return [{ file, name: kind.settings, before, after: empty ? null : toText(next), dirs: 1, view }];
 }
 
@@ -266,23 +266,23 @@ export async function install({ project, agent, yes = false, stdin = process.std
 
   const changes = [];
   if (oldSkill !== skill) {
-    const view = oldSkill === null ? [`+ (file mới, ${skill.trimEnd().split('\n').length} dòng)`] : diffLines(oldSkill, skill);
+    const view = oldSkill === null ? [`+ (new file, ${skill.trimEnd().split('\n').length} lines)`] : diffLines(oldSkill, skill);
     changes.push({ file: files.skill, name: kind.skill, before: oldSkill, after: skill, view });
   }
   changes.push(...settingsChange(files, before, old, kind.wanted(old, { guard: guards.length > 0, project: realpathSync(project), env })));
 
   if (changes.length) {
     await apply(changes, { yes, stdin, stdout });
-    stdout.write(`đã cài: ${kind.open}\n`);
+    stdout.write(`installed: ${kind.open}\n`);
   } else {
-    stdout.write('đã cài rồi\n');
+    stdout.write('already installed\n');
   }
   stdout.write(guards.length
-    ? `guard: bật, ${guards.length} regex\n`
-    : 'guard: tắt. Bật: viết .stepgate.json {"guard": [{"match": "regex", "step": "tên bước"}]}, chạy lại wf install\n');
+    ? `guard: on, ${guards.length} regex\n`
+    : 'guard: off. To turn it on: write .stepgate.json {"guard": [{"match": "regex", "step": "step title"}]}, run wf install again\n');
   const shared = agent === 'antigravity' ? unignored(project, [kind.settings, kind.skill]) : [];
-  if (shared.length) stdout.write(`file riêng của máy này, đừng commit: thêm ${shared.join(', ')} vào .git/info/exclude\n`);
-  if (!onPath(env)) stdout.write(`chưa có lệnh wf, chạy: ln -s ${quote(join(ROOT, 'bin/wf.mjs'))} ~/.local/bin/wf\n`);
+  if (shared.length) stdout.write(`files of this computer only, do not commit them: add ${shared.join(', ')} to .git/info/exclude\n`);
+  if (!onPath(env)) stdout.write(`no wf command yet, run: ln -s ${quote(join(ROOT, 'bin/wf.mjs'))} ~/.local/bin/wf\n`);
   return 0;
 }
 
@@ -295,13 +295,13 @@ export async function uninstall({ project, agent, yes = false, stdin = process.s
 
   const changes = settingsChange(files, before, old, kind.without(old));
   if (oldSkill !== null && isOurSkill(oldSkill)) {
-    changes.push({ file: files.skill, name: kind.skill, before: oldSkill, after: null, dirs: 3, view: ['- (xoá file)'] });
+    changes.push({ file: files.skill, name: kind.skill, before: oldSkill, after: null, dirs: 3, view: ['- (file deleted)'] });
   }
   if (!changes.length) {
-    stdout.write('chưa cài, không có gì để gỡ\n');
+    stdout.write('not installed, nothing to remove\n');
     return 0;
   }
   await apply(changes, { yes, stdin, stdout });
-  stdout.write('đã gỡ\n');
+  stdout.write('removed\n');
   return 0;
 }
