@@ -391,13 +391,15 @@ test('kill -9 during writes: every confirmed write is there after a restart', as
   const confirmed = [];
   for (let round = 0; round < 5; round += 1) {
     let stop = false;
+    const before = confirmed.length;
     const writers = Array.from({ length: 8 }, async (_, w) => {
       for (let i = 0; !stop; i += 1) {
         const text = `v${round}-${w}-${i}`;
         try { if ((await cmd(port, 'note', { ref: `${run}/a.1`, note: text })).status === 200) confirmed.push(text); } catch { return; }
       }
     });
-    await sleep(120 + round * 17);
+    while (confirmed.length < before + 5) await sleep(5); // a busy computer needs longer
+    await sleep(round * 17);
     const exit = once(child, 'exit');
     child.kill('SIGKILL');
     await exit;

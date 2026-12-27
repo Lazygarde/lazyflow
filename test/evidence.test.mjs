@@ -66,7 +66,7 @@ test('accept needs a file of this try; wf run gives one, also when the command f
   assert.match(refused.err, /^E_PROOF .*wf run .*--file/);
   const ran = await w.wf(['run', `${r}/a`, '--', process.execPath, '-e', 'console.log("một"); console.error("đỏ"); process.exit(7)', '--', '--json', '--help']);
   assert.equal(ran.exit, 7);
-  assert.match(ran.out, /^một\nđã ghi f1: .*--json --help, thoát 7, 0 s\n$/);
+  assert.match(ran.out, /^một\nđã ghi f1: .*--json --help, thoát 7, \d+ s\n$/);
   assert.equal(ran.err, 'đỏ\n');
   assert.equal((await w.done(`${r}/a.1`)).exit, 0);
   await w.wf(['retry', `${r}/a`, '--reason', 'sót']);
