@@ -1,12 +1,16 @@
 // CLI side of evidence: run a command and keep its output, or read a file. docs/EVIDENCE.md.
+import { isUtf8 } from 'node:buffer';
 import { execFile, spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
 import { basename } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { FILE_MAX, LOG_HEAD, LOG_TAIL, WfError, clip } from './contract.mjs';
+import { typeOf } from './evidence.mjs';
+import { HIDDEN, hideSecrets, hideWords } from './secrets.mjs';
 
 const DRAIN_MS = 1000; // a daemon started by the command may keep the pipes open
+const EDGE = 8192; // read past a cut, so that a secret across it is seen whole; longer than a private key
 const ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]{0,2000}(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** Text as a terminal shows it: no colours, progress lines only in their last state. */
@@ -14,22 +18,31 @@ export const plain = (text) => text.replace(ANSI_RE, '').split('\n')
   .map((line) => line.replace(/\r{1,9}$/, '').split('\r').at(-1)).join('\n')
   .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 
-/** Keeps the start and the end of a long output. */
+/** Keeps the start and the end of a long output, without colours and secrets. */
 export function logKeeper(head = LOG_HEAD, tail = LOG_TAIL) {
+  const clean = (text) => hideSecrets(plain(text));
   let first = '';
   let last = '';
   let lost = 0;
   return {
     add(text) {
-      const room = head - first.length;
+      const room = head + EDGE - first.length;
       if (room > 0) first += text.slice(0, room);
       last += text.slice(Math.max(room, 0));
-      if (last.length > tail * 2) { lost += last.length - tail; last = last.slice(-tail); }
+      if (last.length > (tail + EDGE) * 2) { lost += last.length - tail - EDGE; last = last.slice(-tail - EDGE); }
     },
     text() {
-      const over = Math.max(0, last.length - tail);
-      const cut = lost + over;
-      return plain(first + (cut ? `\n[đã cắt ${cut} ký tự]\n` : '') + last.slice(over));
+      let [start, end] = [clean(first + (lost ? '' : last)), ''];
+      if (lost) {
+        // Half a secret may stand at the inner ends: these go, however short the rest has become.
+        end = clean(last);
+        lost += Math.min(EDGE, start.length) + Math.min(EDGE, end.length);
+        [start, end] = [start.slice(0, -EDGE), end.slice(EDGE)];
+      } else if (start.length > head + tail) {
+        [start, end] = [start.slice(0, head), start.slice(head)];
+      } else return start;
+      const cut = lost + Math.max(0, start.length - head) + Math.max(0, end.length - tail);
+      return `${start.slice(0, head)}\n[đã cắt ${cut} ký tự]\n${end.slice(Math.max(0, end.length - tail))}`;
     },
   };
 }
@@ -72,8 +85,16 @@ export async function record(words, { cwd, stdout, stderr }) {
   }
   const ms = Date.now() - started;
   // Short: it travels in the URL, and only this much is stored.
-  const cmd = clip(words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(' '), 200);
+  const cmd = clip(hideWords(words).map((w) => (/^[\w@%+=:,./-]+$/.test(w) || w === HIDDEN ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(' '), 200);
   return { exit, bytes: Buffer.from(log.text() || '(không in gì)\n'), meta: { source: 'run', name: `${basename(words[0])}.log`, cmd, exit, ms, ...code } };
+}
+
+/** Only text is changed: anything else would break. */
+function hideBytes(bytes) {
+  if (typeOf(bytes) !== 'text/plain' || !isUtf8(bytes)) return bytes;
+  const text = bytes.toString('utf8');
+  const hidden = hideSecrets(text);
+  return hidden === text ? bytes : Buffer.from(hidden);
 }
 
 /** A file of the agent as an upload. */
@@ -82,5 +103,5 @@ export function fromFile(path, name) {
   try { stat = statSync(path); } catch { throw new WfError('E_USAGE', { what: `wf ${name}: không đọc được ${path}` }); }
   if (!stat.isFile() || stat.size === 0) throw new WfError('E_USAGE', { what: `wf ${name}: ${path} không phải file hoặc đang trống` });
   if (stat.size > FILE_MAX) throw new WfError('E_FILE_BIG', { file: basename(path), max: FILE_MAX / 1048576 });
-  return { bytes: readFileSync(path), meta: { source: 'file', name: basename(path), mtime: stat.mtime.toISOString() } };
+  return { bytes: hideBytes(readFileSync(path)), meta: { source: 'file', name: basename(path), mtime: stat.mtime.toISOString() } };
 }

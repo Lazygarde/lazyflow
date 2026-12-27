@@ -1,6 +1,6 @@
 # Evidence
 
-`--evidence` is what the agent says. A file is what the owner can open. Part of the contract, next to `SPEC.md`. Code: `src/recorder.mjs` (CLI), `src/evidence.mjs` and `src/server.mjs`, `addFile` in `src/core.mjs`.
+`--evidence` is what the agent says. A file is what the owner can open. Part of the contract, next to `SPEC.md`. Code: `src/recorder.mjs` and `src/secrets.mjs` (CLI), `src/evidence.mjs` and `src/server.mjs`, `addFile` in `src/core.mjs`.
 
 ```
 run.files[]  id step try source(run|file) name type size sha tail[] old cmd|null exit|null ms|null head|null dirty|null at gone
@@ -31,4 +31,4 @@ Step detail: the files of the current try, earlier tries under their history. A 
 
 - A file proves that something was done, not that it was right. The agent chooses the command and the picture.
 - `wf run` runs any command: never allow `Bash(wf *)` in advance, and a `deny` or `ask` rule for a command does not see it behind `wf run`. The guard does (`WF_ONLY_RE` lists the reporting commands only).
-- Secrets in a log are not hidden. Files stay on this computer.
+- Secrets are replaced by `[đã che]` before anything is stored, in the output and command of `wf run` and in text files of `--file` (`src/secrets.mjs`). Only known token formats, private keys, passwords in URLs, cookies, and values named as a secret (`token=`, `--password x`). Long random text alone is never hidden: it may be a commit id. So a secret of unknown format without a name stays, as does one in an image, a binary file, the text of `--note` and `--evidence`, or the command shown on a subagent card. The terminal still shows the output as it is.

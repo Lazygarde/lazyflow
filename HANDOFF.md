@@ -31,7 +31,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Luật, trạng thái | `src/core.mjs`, `src/contract.mjs` |
 | Server, lưu trữ, CLI | `src/server.mjs`, `src/store.mjs`, `src/client.mjs`, `bin/wf.mjs` |
 | Flow | `src/flows.mjs`, `docs/FLOWS.md` |
-| Bằng chứng | `src/recorder.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
+| Bằng chứng | `src/recorder.mjs`, `src/secrets.mjs`, `src/evidence.mjs`, `docs/EVIDENCE.md` |
 | Trang web | `web/` |
 | App macOS | `mac/main.swift`, `mac/build.sh` (`npm run app`) |
 | Hook, cài/gỡ | `src/hook-client.mjs`, `src/hook-server.mjs`, `src/install.mjs` |
@@ -39,7 +39,7 @@ MVP chạy được. Agent tự viết workflow bằng `wf`, code buộc làm đ
 | Dạy agent | `skill/SKILL.md`, `src/guide.mjs` |
 
 ## Đánh giá
-- `npm test`: 203/203.
+- `npm test`: 212/212.
 - Chạy với Claude thật, đều đạt: sửa bug có cổng prod và server chết giữa chừng (a), R&D (b), Codex làm worker (c), giao việc không nhắc `wf` (d), worker Claude ở tab khác (e), ba lỗi nối tiếp dùng chung một flow, việc cuối từ worktree (f).
 - Sau các lần chạy đó, `TaskStop` và `UserPromptSubmit` mới được thêm. Đã chạy lại a (có cổng prod); b-e thì chưa. `UserPromptSubmit` đã thử thật 2 tình huống, mỗi cái một lần; `TaskStop` mới có unit test.
 - Sau khi thêm bằng chứng, đã chạy lại a và f. f đạt hết; a trượt một mục: hai subagent không chồng nhau, vì bước "hỏi chủ" có `accept` nên bị `E_PROOF`. Đã thêm một câu vào skill, chưa chạy lại. Agent thật mới dùng `wf run`; `--file` với ảnh chụp mới có test tự động.

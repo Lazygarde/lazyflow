@@ -185,6 +185,23 @@ test('old runs load; files of old closed runs are cleaned, active ones stay', as
   assert.deepEqual((await again.get('/api/runs/rz00')).files, []);
 });
 
+test('a secret in the output, the command or a file never reaches the disk', async () => {
+  const w = await world();
+  const r = await w.run();
+  const [a, b, c] = ['ghp_', 'hunter2-', 'xoxb-1234567890-'].map((p) => p + 'a1B2'.repeat(9));
+  const ran = await w.wf(['run', `${r}/a`, '--', 'sh', '-c', `echo "token ${a}"; echo "PASSWORD=${b}" >&2; git rev-parse HEAD 2>/dev/null; echo 24b26cc; exit 3`, '--token', c]);
+  assert.equal(ran.exit, 3);
+  assert.ok(ran.out.startsWith(`token ${a}\n`) && ran.err === `PASSWORD=${b}\n`, 'the terminal shows the output as it is');
+  assert.ok(!ran.out.split('đã ghi f1')[1].includes(a));
+  assert.equal((await w.done(`${r}/a.1`, '--file', w.path('app.log', `Authorization: Bearer ${a}\nslack ${c}\ncommit 24b26cc\n`))).exit, 0);
+  await w.close();
+  const kept = readdirSync(w.home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), 'utf8'));
+  for (const text of kept) for (const s of [a, b, c, 'a1B2a1B2']) assert.ok(!text.includes(s));
+  const [log, file] = ['f1', 'f2'].map((id) => readFileSync(join(w.home, 'files', r, id), 'utf8'));
+  assert.deepEqual(log.split('\n').sort(), ['', '24b26cc', 'PASSWORD=[đã che]', 'token [đã che]']);
+  assert.equal(file, 'Authorization: Bearer [đã che]\nslack [đã che]\ncommit 24b26cc\n');
+});
+
 test('a huge line and a huge command keep their evidence', { timeout: 20000 }, async () => {
   const w = await world();
   const r = await w.run();
